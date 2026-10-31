@@ -121,7 +121,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '2.3',
+  VERSION: '2.4',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1845,33 +1845,33 @@ Screens.customers = function (mode) {
   }
   function showStatement(c, r) {
     const cu = r.customer || {};
-    let bal = num(cu.opening);
+    let bal = cu.opening_due != null ? num(cu.opening_due) : num(cu.opening);   // the debt before cheques: a cheque counts once collected
     const box = ui.vbox(); box.id = 'stmt-box';
     box.append(ui.text(c.name + ' — من ' + Fmt.pretty(str(r, 'from')) + ' إلى ' + Fmt.pretty(str(r, 'to')), 15, true));
-    box.append(ui.row('الرصيد السابق', Fmt.money(bal), true));
+    box.append(ui.row('الرصيد السابق (قبل تحصيل الشيكات)', Fmt.money(bal), true));
     const printRows = [];
     for (const x of (r.rows || [])) {
       const d = num(x.debit), cr = num(x.credit);
       bal += d - cr;
-      box.append(ui.row(Fmt.pretty(str(x, 'day')) + '  ' + str(x, 'kind') + ' ' + str(x, 'ref'), (d > 0 ? '+' + Fmt.money(d) : '−' + Fmt.money(cr)) + '  =  ' + Fmt.money(bal), false, C.text, 13));
+      box.append(ui.row(Fmt.pretty(str(x, 'day')) + '  ' + str(x, 'kind') + ' ' + str(x, 'ref'), (d > 0 ? '+' + Fmt.money(d) : cr > 0 ? '−' + Fmt.money(cr) : '—') + '  =  ' + Fmt.money(bal), false, C.text, 13));
       printRows.push([str(x, 'day').slice(-5).replace('-', '/') + ' ' + str(x, 'ref'), d > 0 ? Fmt.plainMoney(d) : '', cr > 0 ? Fmt.plainMoney(cr) : '', Fmt.plainMoney(bal)]);
     }
     box.append(ui.divider());
     const chq = num(cu.cheques_pending);
+    box.append(ui.row('الرصيد الحالي', Fmt.money(bal), true, bal > 0.005 ? C.bad : C.ok, 17));
     if (chq > 0.005) {
-      box.append(ui.row('الذمة قبل تحصيل الشيكات', Fmt.money(bal + chq), true, bal + chq > 0.005 ? C.bad : C.ok, 16));
-      box.append(ui.row('شيكات برسم التحصيل', Fmt.money(chq), false, C.blue, 14));
-      box.append(ui.row('الذمة بعد تحصيل الشيكات', Fmt.money(bal), true, bal > 0.005 ? C.bad : C.ok, 17));
-    } else box.append(ui.row('الرصيد الحالي', Fmt.money(bal), true, bal > 0.005 ? C.bad : C.ok, 17));
+      box.append(ui.row('منها شيكات لم تُحصّل بعد', Fmt.money(chq), false, C.blue, 14));
+      box.append(ui.row('الذمة بعد تحصيل الشيكات', Fmt.money(bal - chq), false, C.muted, 14));
+    }
     Dlg.show({ title: 'كشف حساب', content: box, buttons: [
       { label: 'طباعة', role: 'pos', click: async () => {
         await logoReady;
         const s = new Slip(Prefs.paperDots, Prefs.printLogo).header('كشف حساب عميل');
         s.pair('العميل', c.name, s.bold, s.bold).pair('من', Fmt.pretty(str(r, 'from'))).pair('إلى', Fmt.pretty(str(r, 'to')));
-        s.pair('الرصيد السابق', Fmt.plainMoney(num(cu.opening))).divider(false);
+        s.pair('الرصيد السابق', Fmt.plainMoney(cu.opening_due != null ? num(cu.opening_due) : num(cu.opening))).divider(false);
         s.table(['البيان', 'مدين', 'دائن', 'الرصيد'], printRows, [0.2, 0.16, 0.16]);
-        if (chq > 0.005) { s.pair('الذمة قبل تحصيل الشيكات', Fmt.plainMoney(bal + chq)).pair('شيكات برسم التحصيل', Fmt.plainMoney(chq)); s.box('الذمة بعد تحصيل الشيكات', Fmt.plainMoney(bal)); }
-        else s.box('الرصيد', Fmt.plainMoney(bal));
+        s.box('الرصيد', Fmt.plainMoney(bal));
+        if (chq > 0.005) s.pair('منها شيكات لم تُحصّل بعد', Fmt.plainMoney(chq)).pair('بعد تحصيل الشيكات', Fmt.plainMoney(bal - chq));
         printSlip(s.bitmap(), null, 'statement-' + c.number);
       } },
       { label: 'إغلاق', role: 'neg' }] });
