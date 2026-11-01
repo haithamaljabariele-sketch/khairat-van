@@ -121,7 +121,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '2.4',
+  VERSION: '2.5',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -544,10 +544,12 @@ class Summary {
   /** Money outside the bank: the database figure, moved by what is not sent yet. */
   get undeposited() {
     let u = num(this.lastData && this.lastData.bank ? this.lastData.bank.undeposited : 0);
+    // a cash expense lowers what must be deposited only when the office switched that on (same rule as the database)
+    const mm = Master.load(); const exFromCash = mm ? mm.allowed('خصم المصاريف النقدية من النقد قبل الإيداع', false) : false;
     for (const o of Store.pending()) {
       if (o.kind === 'invoice') u += num(o.payload.paid);
       else if (o.kind === 'collection') { if (!str(o.payload, 'method').startsWith('تحويل')) u += num(o.payload.amount); }
-      else if (o.kind === 'expense') { if (str(o.payload, 'method') === 'نقدي') u -= num(o.payload.amount); }
+      else if (o.kind === 'expense') { if (exFromCash && str(o.payload, 'method') === 'نقدي') u -= num(o.payload.amount); }
       else if (o.kind === 'deposit') u -= num(o.payload.amount);
     }
     return u;
@@ -2018,7 +2020,7 @@ Screens.money = function (mode) {
     b.append(ui.segments(['نقداً من السيارة', 'تحويل بنكي'], 0, i => { method = i === 0 ? 'نقدي' : 'تحويل بنكي'; }));
     const [nb, note] = ui.field('ملاحظة (اختياري)'); b.append(nb);
     photoButton('expense', 'مصروف');
-    b.append(ui.text('المصروف النقدي يُنقص ما عليك إيداعه في البنك.', 12.5, false, C.muted));
+    { const mm1 = Master.load(); b.append(ui.text(mm1 && mm1.allowed('خصم المصاريف النقدية من النقد قبل الإيداع', false) ? 'المصروف النقدي يُنقص ما عليك إيداعه في البنك.' : 'المصروف يُسجَّل على الشركة ولا يُنقص ما عليك إيداعه في البنك.', 12.5, false, C.muted)); }
     const sb = ui.button('حفظ', 0, async () => {
       const amt = Fmt.parse(amount.value);
       if (!cat) { toast('اختر نوع المصروف'); return; }
