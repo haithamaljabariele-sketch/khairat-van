@@ -121,7 +121,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '2.5',
+  VERSION: '2.6',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2001,9 +2001,13 @@ Screens.money = function (mode) {
   const mm = Master.load();
   if (!mm) { toastLong('زامن أولاً'); Nav.finish(); return; }
   const deposit = mode === 'deposit';
-  const id = Fmt.uuid(); const day = Fmt.today(); let saved = false;
+  const id = Fmt.uuid(); let day = Fmt.today(); let saved = false;
   Nav.onLeave = () => { if (!saved) Store.dropPhotos(id); };
   const S = screen(deposit ? 'إيداع في البنك' : 'مصروف جديد'); const b = S.body;
+  if (deposit && mm.allowed('اختيار التاريخ للإيداعات', true)) {   // a deposit made yesterday can be entered with its real date
+    const [db, dt] = ui.chooser('تاريخ الإيداع', Fmt.pretty(day), () => pickDay(day, mm.intSetting('عدد الأيام المسموح الرجوع لها', 3), d => { day = d; dt.setValue(Fmt.pretty(d)); }));
+    b.append(db);
+  }
   const photoText = ui.text('', 14, true); photoText.style.padding = '6px 4px'; photoText.id = 'money-photo';
   const paintPhoto = kind => { if (!S.live()) return; const has = Store.hasPhoto(kind, id); photoText.textContent = has ? '✓ الصورة جاهزة' : 'لم تُصوَّر بعد'; photoText.style.color = has ? C.ok : C.bad; };
   const photoButton = (kind, title) => {
