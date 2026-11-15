@@ -121,7 +121,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '2.6',
+  VERSION: '2.7',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1692,12 +1692,16 @@ Screens.collection = function (_, params) {
     if (!editDoc || editDoc.deleted) { toastLong('السند غير موجود'); Nav.finish(); return; }
     if (!mm.allowed('السماح بتعديل سند قبض', false)) { toastLong('تعديل السندات غير مسموح لهذه السيارة'); Nav.finish(); return; }
   }
-  let customer = null, method = 0, saved = false; const day = editDoc ? (params.get('day') || Fmt.today()) : Fmt.today(); let due = Fmt.today();
+  let customer = null, method = 0, saved = false; let day = editDoc ? (params.get('day') || Fmt.today()) : Fmt.today(); let dayPicked = false; let due = Fmt.today();
   const S = screen(editDoc ? 'تعديل سند قبض' : 'سند قبض'); const b = S.body;
   let reasonEdit = null;
   if (editDoc) {
     b.append(ui.banner('✏ تعديل سند محفوظ: المبلغ أو نوع التسديد أو بيانات الشيك. يبقى رقمه وتاريخه وعميله.', C.warn, C.warnSoft));
     const [rb, re] = ui.field('سبب التعديل (مطلوب)'); re.id = 'col-reason'; b.append(rb); reasonEdit = re;
+  }
+  if (!editDoc && mm.allowed('اختيار التاريخ لسندات القبض', false)) {   // only when the office allows it for this van
+    const [db, dt] = ui.chooser('تاريخ السند', Fmt.pretty(day), () => pickDay(day, mm.intSetting('عدد الأيام المسموح الرجوع لها', 3), d => { day = d; dayPicked = d !== Fmt.today(); dt.setValue(Fmt.pretty(d)); }));
+    db.id = 'col-day'; b.append(db);
   }
   const setCustomer = c => { customer = c; custText.setValue(c.number + ' · ' + c.name); infoT.textContent = 'رصيده ' + Fmt.money(c.totalDue); infoT.style.display = ''; };
   const [cb, custText] = ui.chooser('العميل', '', () => {
@@ -1751,6 +1755,7 @@ Screens.collection = function (_, params) {
     const id = Fmt.uuid();
     const p = { id, number, day, time: Fmt.time(), customer_id: c.id, customer_name: c.name, amount: amt, method: methods[method],
       invoice_number: inv.value.trim(), note: note.value.trim(), prev_balance: c.totalDue };
+    if (dayPicked) p.day_picked = true;
     if (method === 3) { p.cheque_no = chqNo.value.trim(); p.due_on = due; p.bank = bank.value.trim(); }
     try { await Store.add('collection', id, day, number + ' · ' + c.name, amt, p); }
     catch (e) { saved = false; S.showFooter(f); info('لم يُحفظ السند', errText(e)); return; }
