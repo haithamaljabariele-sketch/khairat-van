@@ -121,7 +121,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '2.8',
+  VERSION: '2.9',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -811,8 +811,10 @@ const ui = {
 // ------------------------------------------------------------------ قائم (gross weight with the crates)
 /**
  * قائم = the weight on the scale with the crates still on it.  net = قائم − عدد السلال × وزن السلة.
- * One block for sales, purchases and transfers. A line carries {gross, crates, crateWeight} only when it was
- * weighed this way; its qty is always the net weight, so totals, stock and the printed invoice do not change.
+ * One switch for the whole document (invoice, purchase slip, transfer slip) with the crate weight beside it;
+ * while it is on every line asks for the gross weight and the number of crates. A line carries
+ * {gross, crates, crateWeight} only when it was weighed this way; its qty is always the net weight, so totals,
+ * stock and the printed invoice do not change.
  */
 const Crate = {
   WEIGHTS: [0.95, 1.1, 1.2, 1.3],
@@ -822,64 +824,85 @@ const Crate = {
   fields(l) { return l && l.gross != null ? { gross_qty: Fmt.round3(l.gross), crates: l.crates, crate_weight: Fmt.round3(l.crateWeight) } : {}; },
   /** reads it back from a saved line */
   from(j) { const g = num(j && j.gross_qty), n = num(j && j.crates); return g > 0 && n > 0 ? { gross: g, crates: n, crateWeight: num(j.crate_weight) } : {}; },
-  /** sets or clears it on a line being edited */
+  /** sets or clears it on a line */
   put(l, cr) { delete l.gross; delete l.crates; delete l.crateWeight; if (cr) Object.assign(l, cr); return l; },
   text(l) { return l && l.gross != null ? 'قائم ' + Fmt.kg(l.gross) + ' − سلال ' + l.crates + ' × ' + Fmt.kg(l.crateWeight) : ''; },
-  /**
-   * Wraps the net-weight field [qtyBox]/[qty] with the «قائم» switch. While the switch is on the net field is hidden and
-   * filled from the three numbers, so the screen around it keeps reading [qty] exactly as before.
-   * read(): null = switch off · false = on but incomplete (the problem is shown) · {gross, crates, crateWeight}.
-   */
-  block(mm, qtyBox, qty, cur) {
-    let on = !!(cur && cur.gross != null);
-    const box = ui.vbox(); box.classList.add('cr-box');
-    const inner = ui.vbox(); inner.classList.add('cr-inner');
-    const [gb, g] = ui.field('الوزن القائم (كغم)', on ? Fmt.kg(cur.gross) : '', 'number'); g.classList.add('cr-gross');
-    const [nb, n] = ui.field('عدد السلال', on ? String(cur.crates) : '', 'int'); n.classList.add('cr-count');
-    const [wb, w] = ui.field('وزن السلة (كغم) — اختر أو اكتب', Fmt.kg(on && cur.crateWeight > 0 ? cur.crateWeight : Crate.std(mm)), 'number'); w.classList.add('cr-weight');
-    wb.style.marginBottom = '6px';
-    const chips = ui.hbox(); chips.style.gap = '6px'; chips.style.marginBottom = '8px'; chips.style.alignItems = 'stretch';
+  /** the document's lines after the switch or the crate weight changed: net lines stay as they are */
+  reweigh(hdr, lines) {
+    const W = hdr.weight();
+    for (const l of lines) {
+      if (l.gross == null) continue;
+      if (!hdr.on) Crate.put(l, null);
+      else if (W !== null && Fmt.round3(l.gross - l.crates * W) > 0) { l.crateWeight = W; l.qty = Fmt.round3(l.gross - l.crates * W); }
+    }
+  },
+  /** The switch of the whole document and, while it is on, the weight of one crate (buttons or typed). */
+  header(mm, onChange) {
+    let on = false;
+    const box = ui.vbox(); box.classList.add('cr-head'); box.style.marginBottom = '6px';
+    const inner = ui.vbox(); inner.style.display = 'none';
+    const [wb, w] = ui.field('وزن السلة (كغم) — اختر أو اكتب', Fmt.kg(Crate.std(mm)), 'number'); w.classList.add('cr-weight'); wb.style.marginBottom = '6px';
+    const chips = ui.hbox(); chips.style.gap = '6px'; chips.style.marginBottom = '4px'; chips.style.alignItems = 'stretch';
+    const paint = () => { const W = Fmt.parse(w.value); cs.forEach((c, i) => { const sel = W !== null && Math.abs(W - Crate.WEIGHTS[i]) < 1e-9; c.style.background = sel ? C.primary : C.surface; c.style.borderColor = sel ? C.primary : C.line; c.style.color = sel ? '#fff' : C.text; }); };
     const cs = Crate.WEIGHTS.map(v => {
       const c = el('div', { class: 'seg cr-chip', role: 'button', style: { fontSize: fs(15), padding: '10px 4px' } }, String(v)); c.dir = 'ltr';
-      c.onclick = () => { w.value = String(v); w.setError(null); calc(); qty.dispatchEvent(new Event('change')); };
+      c.onclick = () => { w.value = String(v); w.setError(null); paint(); onChange && onChange(); };
       chips.append(c); return c;
     });
+    w.addEventListener('input', () => { paint(); onChange && onChange(); });
+    inner.append(wb, chips);
+    const tg = ui.toggle('قائم (الوزن مع السلال)', false, v => { on = v; inner.style.display = on ? '' : 'none'; onChange && onChange(); });
+    tg.classList.add('cr-toggle'); tg.firstChild.style.fontWeight = '700';
+    box.append(tg, inner); paint();
+    return {
+      box, get on() { return on; },
+      /** the crate weight, null while it is not a number above zero */
+      weight() { const v = Fmt.parse(w.value); return v !== null && v > 0 ? Fmt.round3(v) : null; },
+      needWeight() { w.setError('اكتب وزن السلة'); },
+      /** opens a saved document the way it was weighed */
+      set(v, weight) { on = !!v; tg.querySelector('input').checked = on; inner.style.display = on ? '' : 'none'; if (weight > 0) w.value = Fmt.kg(weight); paint(); }
+    };
+  },
+  /**
+   * One line of the document. Wraps the net-weight field [qtyBox]/[qty]: while the document is قائم that field is hidden
+   * and filled from the gross weight and the crates, so the screen around it keeps reading [qty] exactly as before.
+   * read(): null = the document is not قائم · false = incomplete (the problem is shown) · {gross, crates, crateWeight}.
+   */
+  line(hdr, qtyBox, qty, cur) {
+    const box = ui.vbox(); box.classList.add('cr-box');
+    const inner = ui.vbox(); inner.classList.add('cr-inner');
+    const has = !!(cur && cur.gross != null);
+    const [gb, g] = ui.field('الوزن القائم (كغم)', has ? Fmt.kg(cur.gross) : '', 'number'); g.classList.add('cr-gross');
+    const [nb, n] = ui.field('عدد السلال', has ? String(cur.crates) : '', 'int'); n.classList.add('cr-count');
     const netText = ui.text('', 15, true, C.primary); netText.classList.add('cr-net'); netText.style.padding = '0 2px 8px';
     const two = ui.hbox(); two.style.gap = '8px'; two.style.alignItems = 'flex-start'; two.append(grow(gb), grow(nb));
-    inner.append(two, wb, chips, netText);
-    const vals = () => [Fmt.parse(g.value), Fmt.parse(n.value), Fmt.parse(w.value)];
+    inner.append(two, netText);
     function calc() {
-      const [G, N, W] = vals();
-      cs.forEach((c, i) => { const sel = W !== null && Math.abs(W - Crate.WEIGHTS[i]) < 1e-9; c.style.background = sel ? C.primary : C.surface; c.style.borderColor = sel ? C.primary : C.line; c.style.color = sel ? '#fff' : C.text; });
-      if (!on) return;
-      const ok = G !== null && G > 0 && N !== null && N > 0 && Number.isInteger(N) && W !== null && W > 0;
+      if (!hdr.on) return;
+      const G = Fmt.parse(g.value), N = Fmt.parse(n.value), W = hdr.weight();
+      const ok = G !== null && G > 0 && N !== null && N > 0 && Number.isInteger(N) && W !== null;
       const net = ok ? Fmt.round3(G - N * W) : null;
       qty.value = net !== null && net > 0 ? Fmt.kg(net) : '';
-      netText.textContent = net === null ? 'الصافي = القائم − عدد السلال × وزن السلة'
+      netText.textContent = net === null ? 'الصافي = القائم − عدد السلال × ' + (W !== null ? Fmt.kg(W) : 'وزن السلة')
         : 'الصافي ' + Fmt.kg(net) + ' كغم   (' + Fmt.kg(G) + ' − ' + N + ' × ' + Fmt.kg(W) + ')';
       netText.style.color = net !== null && net <= 0 ? C.bad : C.primary;
       qty.dispatchEvent(new Event('input'));
     }
-    for (const x of [g, n, w]) { x.addEventListener('input', calc); x.addEventListener('change', () => qty.dispatchEvent(new Event('change'))); }
-    const setOn = v => {
-      on = v; inner.style.display = on ? '' : 'none'; qtyBox.style.display = on ? 'none' : '';
-      if (on) { calc(); setTimeout(() => g.focus(), 30); } else { qty.dispatchEvent(new Event('input')); setTimeout(() => qty.focus(), 30); }
-    };
-    const tg = ui.toggle('قائم (الوزن مع السلال)', on, setOn); tg.classList.add('cr-toggle'); tg.firstChild.style.fontWeight = '700';
-    box.append(tg, qtyBox, inner);
-    inner.style.display = on ? '' : 'none'; qtyBox.style.display = on ? 'none' : '';
-    calc();
+    for (const x of [g, n]) { x.addEventListener('input', calc); x.addEventListener('change', () => qty.dispatchEvent(new Event('change'))); }
+    /** follows the document's switch and crate weight */
+    const apply = () => { const on = hdr.on; inner.style.display = on ? '' : 'none'; qtyBox.style.display = on ? 'none' : ''; if (on) calc(); else qty.dispatchEvent(new Event('input')); };
+    box.append(qtyBox, inner); apply();
     return {
-      box, get on() { return on; },
-      focus() { (on ? g : qty).focus(); },
+      box, apply,
+      focus() { (hdr.on ? g : qty).focus(); },
       read() {
-        if (!on) return null;
-        const [G, N, W] = vals();
+        if (!hdr.on) return null;
+        const G = Fmt.parse(g.value), N = Fmt.parse(n.value), W = hdr.weight();
+        if (W === null) { hdr.needWeight(); toast('اكتب وزن السلة'); return false; }
         if (G === null || G <= 0) { g.setError('اكتب الوزن القائم'); return false; }
         if (N === null || N <= 0 || !Number.isInteger(N)) { n.setError('اكتب عدد السلال'); return false; }
-        if (W === null || W <= 0) { w.setError('اكتب وزن السلة'); return false; }
         if (Fmt.round3(G - N * W) <= 0) { g.setError('الصافي صفر أو أقل — راجع القائم وعدد السلال'); return false; }
-        return { gross: Fmt.round3(G), crates: N, crateWeight: Fmt.round3(W) };
+        return { gross: Fmt.round3(G), crates: N, crateWeight: W };
       }
     };
   }
@@ -950,15 +973,22 @@ const Dlg = {
 };
 
 /** A searchable list. syncPick runs inside the tap itself (needed to open the camera); return true to skip onPick. */
-function choose(title, items, onPick, syncPick) {
+/**
+ * A pick list. It never opens the keyboard by itself: «🔍 بحث» opens the search box (and the keyboard), pressing it again closes both.
+ * groups (optional): {names: [...], of: i => name, current, color(name), onPick(name|null)} — buttons on top that narrow the list
+ * (used for the companies of the items); «الكل» shows everything.
+ */
+function choose(title, items, onPick, syncPick, groups) {
   const box = ui.vbox();
-  const shown = items.map((_, i) => i);
   const list = ui.vbox();
-  let d;
+  let d, text = '', group = groups && groups.names.includes(groups.current) ? groups.current : null;
   const fill = () => {
     list.innerHTML = '';
-    shown.forEach(i => {
-      const it = el('div', { class: 'list-it', role: 'button' }, items[i]);
+    const q = nameKey(text);
+    items.forEach((t, i) => {
+      if (group !== null && groups.of(i) !== group) return;
+      if (q && !nameKey(t).includes(q)) return;
+      const it = el('div', { class: 'list-it', role: 'button' }, t);
       it.onclick = () => {
         if (d.closing) return;
         if (syncPick && syncPick(i)) { Dlg.close(d, null); return; }
@@ -966,19 +996,37 @@ function choose(title, items, onPick, syncPick) {
       };
       list.append(it);
     });
+    if (!list.firstChild) list.append(ui.text('لا نتائج', 14, false, C.muted, true));
   };
+  if (groups && groups.names.length > 1) {
+    const bar = el('div', { class: 'grp-bar', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' } });
+    const all = [null, ...groups.names]; const chips = [];
+    const paint = () => chips.forEach((c, i) => { const sel = all[i] === group; const cc = (all[i] !== null && groups.color && groups.color(all[i])) || C.primary;
+      c.style.background = sel ? cc : C.surface; c.style.borderColor = cc; c.style.color = sel ? '#fff' : cc; });
+    all.forEach(g => { const c = el('div', { class: 'grp-chip', role: 'button', style: { fontSize: fs(14.5), fontWeight: '700', padding: '9px 14px', borderRadius: '10px', border: '1px solid', cursor: 'pointer' } }, g === null ? 'الكل' : g);
+      c.onclick = () => { group = g; if (groups.onPick) groups.onPick(g); paint(); fill(); }; chips.push(c); bar.append(c); });
+    paint(); box.append(bar);
+  }
   if (items.length > 8) {
-    const search = el('input', { class: 'fld', placeholder: 'بحث…', type: 'search', autocomplete: 'off', style: { fontSize: '16px', background: C.bg, marginBottom: '8px' } });
-    search.addEventListener('input', () => {
-      const q = nameKey(search.value);
-      shown.length = 0; items.forEach((t, i) => { if (!q || nameKey(t).includes(q)) shown.push(i); });
-      fill();
-    });
-    box.append(search);
+    const search = el('input', { class: 'fld srch', placeholder: 'اكتب للبحث…', type: 'search', autocomplete: 'off', style: { fontSize: '16px', background: C.bg, marginBottom: '8px', display: 'none' } });
+    search.addEventListener('input', () => { text = search.value; fill(); });
+    const key = el('div', { class: 'srch-key', role: 'button', style: { fontSize: fs(14.5), fontWeight: '700', color: C.primary, padding: '8px 4px', cursor: 'pointer', alignSelf: 'flex-start' } }, '🔍 بحث');
+    key.onclick = () => {
+      const open = search.style.display === 'none';
+      search.style.display = open ? '' : 'none'; key.textContent = open ? '✕ إغلاق البحث' : '🔍 بحث';
+      if (open) search.focus(); else { search.blur(); search.value = ''; text = ''; fill(); }
+    };
+    box.append(key, search);
   }
   fill(); box.append(list);
   d = Dlg.show({ title, content: box, buttons: [{ label: 'إلغاء', role: 'neg' }] });
   return d;
+}
+/** the company buttons of an item list; [st].company is remembered while the document is open */
+function itemGroups(mm, its, st) {
+  const names = mm.companies.filter(c => its.some(i => i.company === c));
+  for (const i of its) if (i.company && !names.includes(i.company)) names.push(i.company);
+  return { names, of: i => its[i].company, current: st.company, color: n => mm.companyColor(n), onPick: g => { st.company = g; } };
 }
 function confirmDlg(title, msg, yes, onYes) { return Dlg.show({ title, content: msg, buttons: [{ label: yes || 'نعم', role: 'pos', click: onYes }, { label: 'إلغاء', role: 'neg' }] }); }
 function info(title, msg) { return Dlg.show({ title, content: msg, buttons: [{ label: 'حسناً', role: 'pos' }] }); }
@@ -1606,6 +1654,8 @@ Screens.sale = function (_, params) {
   const custInfo = ui.text('', 13, false, C.muted); custInfo.style.padding = '0 4px 8px'; custInfo.style.display = 'none'; b.append(custInfo);
   const typeRow = ui.segments(['نقدي', 'ذمم'], 0, i => { credit = i === 1; refresh(); }); typeRow.id = 'sale-type';
   b.append(ui.text('نوع الفاتورة', 13, false, C.muted)); b.append(typeRow);
+  const hdr = Crate.header(mm, () => { Crate.reweigh(hdr, lines); refresh(); }); b.append(hdr.box);
+  const pickSt = { company: null };
   b.append(ui.section('الأصناف'));
   const linesBox = ui.vbox(); linesBox.id = 'sale-lines'; b.append(linesBox);
   b.append(ui.button('+ إضافة صنف', 3, () => addLine(null)));
@@ -1634,7 +1684,7 @@ Screens.sale = function (_, params) {
   function addLine(edit) {
     if (edit) { askQty(edit.item, edit); return; }
     const its = mm.items;
-    choose('اختر الصنف', its.map(it => it.name + '  ·  ' + it.company), i => askQty(its[i], null));
+    choose('اختر الصنف', its.map(it => it.name + '  ·  ' + it.company), i => askQty(its[i], null), null, itemGroups(mm, its, pickSt));
   }
   function askQty(item, edit) {
     const box = ui.vbox();
@@ -1642,7 +1692,7 @@ Screens.sale = function (_, params) {
     const [qb, q] = ui.field('الكمية (كغم)', edit ? Fmt.kg(edit.qty) : '', 'number'); q.id = 'qty-in';
     const last = edit ? edit.price : Prefs.lastPrice(customer ? customer.id : 0, item.name);
     const [pb, p] = ui.field('السعر للكيلو', last != null ? Fmt.money3(last).replace(/0+$/, '').replace(/\.$/, '') : '', 'number'); p.id = 'price-in';
-    const crate = Crate.block(mm, qb, q, edit);
+    const crate = Crate.line(hdr, qb, q, edit);
     box.append(m(crate.box, { top: 8 }), pb);
     if (item.minPrice != null) box.append(ui.text('أقل سعر: ' + Fmt.money3(item.minPrice), 12.5, false, C.muted));
     const buttons = [
@@ -1689,6 +1739,7 @@ Screens.sale = function (_, params) {
   }
   function save(printIt) {
     if (saved) return;
+    if (hdr.on && hdr.weight() === null) { hdr.needWeight(); toast('اكتب وزن السلة'); return; }
     const c = customer;
     if (!c) { toast('اختر العميل'); pickCustomer(); return; }
     if (!lines.length) { toast('أضف صنفاً واحداً على الأقل'); return; }
@@ -1752,6 +1803,7 @@ Screens.sale = function (_, params) {
     if (c) setCustomer(c);
     credit = str(j, 'receipt_type') === 'ذمم';
     for (const l of (j.lines || [])) { const it = mm.item(str(l, 'item')); if (it) lines.push(Object.assign({ item: it, qty: Fmt.round3(num(l.qty)), price: num(l.price) }, Crate.from(l))); else toastLong('الصنف ' + str(l, 'item') + ' لم يعد موجوداً — أُسقط من الفاتورة'); }
+    const w0 = lines.find(l => l.gross != null); if (w0) hdr.set(true, w0.crateWeight);
     const p0 = editDoc.local ? j : serverInvoiceOf(j, day);
     paidEdit.value = credit ? String(Fmt.round2(num(p0.paid))) : '';
   }
@@ -2008,6 +2060,7 @@ Screens.purchase = function () {
   const labels = comps.map(c => { const t = ui.text(c, 15, true, C.text, true); Object.assign(t.style, { padding: '12px 6px', borderRadius: '10px', border: '1px solid', cursor: 'pointer' }); t.setAttribute('role', 'button'); t.dataset.company = c; t.onclick = () => { company = c; paint(); }; return t; });
   const paint = () => labels.forEach((t, i) => { const sel = comps[i] === company; const cc = mm.companyColor(comps[i]) || C.blue; t.style.background = sel ? cc : C.surface; t.style.borderColor = cc; t.style.color = sel ? '#fff' : cc; });
   b.append(ui.grid(labels, 3)); paint();
+  const hdr = Crate.header(mm, () => { Crate.reweigh(hdr, lines); refresh(); }); b.append(m(hdr.box, { top: 8 }));
   b.append(ui.section('الأصناف', 'اكتب السعر 0 للوزن المجاني'));
   const linesBox = ui.vbox(); linesBox.id = 'pur-lines'; b.append(linesBox);
   b.append(ui.button('+ إضافة صنف', 3, () => addLine(null)));
@@ -2028,7 +2081,7 @@ Screens.purchase = function () {
     box.append(ui.text(item.name, 18, true, C.blue));
     const [qb, q] = ui.field('الوزن (كغم)', edit ? Fmt.kg(edit.qty) : '', 'number'); q.id = 'qty-in';
     const [pb, p] = ui.field('السعر', edit ? String(edit.price) : '', 'number'); p.id = 'price-in';
-    const crate = Crate.block(mm, qb, q, edit);
+    const crate = Crate.line(hdr, qb, q, edit);
     box.append(m(crate.box, { top: 8 }), pb);
     const buttons = [
       { label: 'تم', role: 'pos', keep: true, click: d => {
@@ -2064,6 +2117,7 @@ Screens.purchase = function () {
   async function save() {
     if (!company) { toast('اختر الشركة'); return; }
     if (!lines.length) { toast('أضف صنفاً'); return; }
+    if (hdr.on && hdr.weight() === null) { hdr.needWeight(); toast('اكتب وزن السلة'); return; }
     const p = { batch, day, company, note: note.value.trim(), lines: lines.map(l => Object.assign({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price }, Crate.fields(l))) };
     if (saved) return;
     saved = true; S.hideFooter();
@@ -2509,6 +2563,8 @@ Screens.transfer = function (mode) {
   }
   const other = mm.allowed('السماح بالتحويل باسم سيارة أخرى', false);
   const names = mm.places.map(p => p.name);
+  const hdr = Crate.header(mm, () => { lines.forEach(l => l.crate.apply()); count(); }); body.append(hdr.box);
+  const pickSt = { company: null };
   const linesBox = ui.vbox(); linesBox.id = 'tr-lines'; body.append(linesBox);
   const lines = []; // {item, from, to, qty(EditText), card}
   const count = () => { const k = lines.filter(l => l.item && l.to && Fmt.parse(l.qty.value) > 0).length; hint.textContent = k ? k + ' تحويل جاهز' : 'اختر الصنف والجهة والكمية — يُفتح سطر جديد تلقائياً'; };
@@ -2519,12 +2575,12 @@ Screens.transfer = function (mode) {
     const del = ui.text('✕', 15, true, C.bad); del.style.padding = '2px 8px'; del.classList.add('click'); del.setAttribute('aria-label', 'حذف السطر');
     del.onclick = () => { if (lines.length > 1) { lines.splice(lines.indexOf(l), 1); c.remove(); lines.forEach((x, i) => x.card.querySelector('.tr-no').textContent = 'تحويل ' + (i + 1)); count(); } };
     head.firstChild.classList.add('tr-no'); head.append(del); c.append(head);
-    const [ib, itemView] = ui.chooser('الصنف', '', () => choose('الصنف', mm.items.map(i => i.name), i => { l.item = mm.items[i].name; itemView.setValue(l.item); maybeNext(l); })); itemView.classList.add('tr-item');
+    const [ib, itemView] = ui.chooser('الصنف', '', () => choose('الصنف', mm.items.map(i => i.name + '  ·  ' + i.company), i => { l.item = mm.items[i].name; itemView.setValue(l.item); maybeNext(l); }, null, itemGroups(mm, mm.items, pickSt))); itemView.classList.add('tr-item');
     const [fb, fromView] = ui.chooser('من', l.from, () => choose('من', names, i => { l.from = names[i]; fromView.setValue(l.from); warn(l); })); fromView.classList.add('tr-from');
     const [tb, toView] = ui.chooser('إلى', l.to, () => choose('إلى', names, i => { l.to = names[i]; toView.setValue(l.to); warn(l); maybeNext(l); })); toView.classList.add('tr-to');
     const [qb, qty] = ui.field('الكمية (كغم)', '', 'number'); qty.classList.add('tr-qty'); l.qty = qty;
     qty.addEventListener('input', () => { count(); }); qty.addEventListener('change', () => maybeNext(l));
-    l.crate = Crate.block(mm, qb, qty, null);
+    l.crate = Crate.line(hdr, qb, qty, null);
     c.append(ib, fb, tb, l.crate.box); l.card = c; lines.push(l); linesBox.append(c); count();
   }
   const warn = l => { if (!other && l.from && l.to && l.from !== mm.myPlace && l.to !== mm.myPlace) toast('يجب أن يكون التحويل من سيارتك (' + mm.myPlace + ') أو إليها'); };
@@ -2539,6 +2595,7 @@ Screens.transfer = function (mode) {
   let saving = false;
   const sb = ui.button('حفظ التحويلات', 0, () => {
     if (saving) return;
+    if (hdr.on && hdr.weight() === null) { hdr.needWeight(); toast('اكتب وزن السلة'); return; }
     const ready = [];
     for (const l of lines) {
       const q = Fmt.parse(l.qty.value);
@@ -2546,7 +2603,7 @@ Screens.transfer = function (mode) {
       if (!l.item) { toast('اختر الصنف في كل سطر'); return; }
       if (!l.from || !l.to) { toast('اختر من وإلى في كل سطر'); return; }
       if (l.from === l.to) { toast('«من» و«إلى» متشابهان في ' + l.item); return; }
-      const cr = l.crate.read(); if (cr === false) { toast('أكمل القائم وعدد السلال لـ ' + l.item); return; }
+      const cr = (q === null || q <= 0) ? l.crate.read() : (hdr.on ? l.crate.read() : null); if (cr === false) { toast('أكمل القائم وعدد السلال لـ ' + l.item); return; }
       if (q === null || q <= 0) { toast('اكتب الكمية لـ ' + l.item); return; }
       if (!other && l.from !== mm.myPlace && l.to !== mm.myPlace) { toast('يجب أن يكون التحويل من سيارتك أو إليها'); return; }
       ready.push(Crate.put({ item: l.item, from: l.from, to: l.to, qty: q }, cr));
@@ -2710,6 +2767,25 @@ Screens.settings = function () {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
     if (document.readyState === 'complete') navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // A newer version on the server: reload once, only from the main or sign-in screen (nothing typed can be lost there;
+    // saved documents live in the phone's store). «fresh» makes sw.js ask the server instead of the phone's copy.
+    const idle = () => /^#\/(home|login)/.test(location.hash || '#/home') && !Dlg.stack.length;
+    let newer = null;
+    const reloadIfIdle = () => {
+      if (!newer || !idle()) return;
+      try { if (sessionStorage.getItem('cv2_reloaded') === newer) return; sessionStorage.setItem('cv2_reloaded', newer); } catch (e) {}
+      location.reload();
+    };
+    const checkVersion = async () => {
+      try {
+        const t = await (await fetch('./index.html?fresh=' + Date.now(), { cache: 'no-store' })).text();
+        const v = (/VERSION: '([^']+)'/.exec(t) || [])[1];
+        if (v && v !== Config.VERSION) { newer = v; reloadIfIdle(); }
+      } catch (e) {}
+    };
+    setTimeout(checkVersion, 2500);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
+    window.addEventListener('hashchange', () => setTimeout(reloadIfIdle, 400));
   }
 })();
 </script>
