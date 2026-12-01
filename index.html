@@ -121,7 +121,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '2.7',
+  VERSION: '2.8',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -515,7 +515,7 @@ class Summary {
       }
       if (kind === 'invoice') l.push(withEdit(Doc(id, kind, str(j, 'number') + ' · ' + str(j, 'customer_name'), str(j, 'receipt_type'), num(j.total), false, 1, null, j, j.deleted === true || deletedLocal.has(id))));
       else if (kind === 'collection') l.push(withEdit(Doc(id, kind, (str(j, 'number') ? str(j, 'number') + ' · ' : '') + str(j, 'customer_name'), str(j, 'method'), num(j.amount), false, 1, null, j, j.deleted === true || deletedLocal.has(id))));
-      else if (kind === 'purchase') l.push(Doc(id, kind, str(j, 'company'), Fmt.kg(num(j.kg)) + ' كغم · ' + num(j.lines) + ' صنف', num(j.total), false, 1, null, j));
+      else if (kind === 'purchase') l.push(Doc(id, kind, str(j, 'company'), Fmt.kg(num(j.kg)) + ' كغم · ' + num(j.lines) + ' صنف' + (num(j.crates) > 0 ? ' · سلال ' + num(j.crates) : ''), num(j.total), false, 1, null, j));
       else if (kind === 'expense') l.push(Doc(id, kind, str(j, 'category'), str(j, 'method'), num(j.amount), false, 1, null, j));
       else l.push(Doc(id, kind, str(j, 'kind') === 'cheque' ? 'إيداع شيكات' : 'إيداع نقدي', str(j, 'bank'), num(j.amount), false, 1, null, j));
     }
@@ -805,6 +805,83 @@ const ui = {
     const inp = el('input', { type: 'checkbox' }); inp.checked = !!on; inp.onchange = () => set(inp.checked);
     r.append(el('label', { class: 'sw' }, inp, el('span')));
     return r;
+  }
+};
+
+// ------------------------------------------------------------------ قائم (gross weight with the crates)
+/**
+ * قائم = the weight on the scale with the crates still on it.  net = قائم − عدد السلال × وزن السلة.
+ * One block for sales, purchases and transfers. A line carries {gross, crates, crateWeight} only when it was
+ * weighed this way; its qty is always the net weight, so totals, stock and the printed invoice do not change.
+ */
+const Crate = {
+  WEIGHTS: [0.95, 1.1, 1.2, 1.3],
+  /** the office's standard crate weight («وزن السلة»), 1.3 kg when it is not set */
+  std(mm) { const v = Fmt.parse(mm ? mm.setting('وزن السلة') : ''); return v !== null && v > 0 ? v : 1.3; },
+  /** what goes to the database with a line (nothing for a line typed as net) */
+  fields(l) { return l && l.gross != null ? { gross_qty: Fmt.round3(l.gross), crates: l.crates, crate_weight: Fmt.round3(l.crateWeight) } : {}; },
+  /** reads it back from a saved line */
+  from(j) { const g = num(j && j.gross_qty), n = num(j && j.crates); return g > 0 && n > 0 ? { gross: g, crates: n, crateWeight: num(j.crate_weight) } : {}; },
+  /** sets or clears it on a line being edited */
+  put(l, cr) { delete l.gross; delete l.crates; delete l.crateWeight; if (cr) Object.assign(l, cr); return l; },
+  text(l) { return l && l.gross != null ? 'قائم ' + Fmt.kg(l.gross) + ' − سلال ' + l.crates + ' × ' + Fmt.kg(l.crateWeight) : ''; },
+  /**
+   * Wraps the net-weight field [qtyBox]/[qty] with the «قائم» switch. While the switch is on the net field is hidden and
+   * filled from the three numbers, so the screen around it keeps reading [qty] exactly as before.
+   * read(): null = switch off · false = on but incomplete (the problem is shown) · {gross, crates, crateWeight}.
+   */
+  block(mm, qtyBox, qty, cur) {
+    let on = !!(cur && cur.gross != null);
+    const box = ui.vbox(); box.classList.add('cr-box');
+    const inner = ui.vbox(); inner.classList.add('cr-inner');
+    const [gb, g] = ui.field('الوزن القائم (كغم)', on ? Fmt.kg(cur.gross) : '', 'number'); g.classList.add('cr-gross');
+    const [nb, n] = ui.field('عدد السلال', on ? String(cur.crates) : '', 'int'); n.classList.add('cr-count');
+    const [wb, w] = ui.field('وزن السلة (كغم) — اختر أو اكتب', Fmt.kg(on && cur.crateWeight > 0 ? cur.crateWeight : Crate.std(mm)), 'number'); w.classList.add('cr-weight');
+    wb.style.marginBottom = '6px';
+    const chips = ui.hbox(); chips.style.gap = '6px'; chips.style.marginBottom = '8px'; chips.style.alignItems = 'stretch';
+    const cs = Crate.WEIGHTS.map(v => {
+      const c = el('div', { class: 'seg cr-chip', role: 'button', style: { fontSize: fs(15), padding: '10px 4px' } }, String(v)); c.dir = 'ltr';
+      c.onclick = () => { w.value = String(v); w.setError(null); calc(); qty.dispatchEvent(new Event('change')); };
+      chips.append(c); return c;
+    });
+    const netText = ui.text('', 15, true, C.primary); netText.classList.add('cr-net'); netText.style.padding = '0 2px 8px';
+    const two = ui.hbox(); two.style.gap = '8px'; two.style.alignItems = 'flex-start'; two.append(grow(gb), grow(nb));
+    inner.append(two, wb, chips, netText);
+    const vals = () => [Fmt.parse(g.value), Fmt.parse(n.value), Fmt.parse(w.value)];
+    function calc() {
+      const [G, N, W] = vals();
+      cs.forEach((c, i) => { const sel = W !== null && Math.abs(W - Crate.WEIGHTS[i]) < 1e-9; c.style.background = sel ? C.primary : C.surface; c.style.borderColor = sel ? C.primary : C.line; c.style.color = sel ? '#fff' : C.text; });
+      if (!on) return;
+      const ok = G !== null && G > 0 && N !== null && N > 0 && Number.isInteger(N) && W !== null && W > 0;
+      const net = ok ? Fmt.round3(G - N * W) : null;
+      qty.value = net !== null && net > 0 ? Fmt.kg(net) : '';
+      netText.textContent = net === null ? 'الصافي = القائم − عدد السلال × وزن السلة'
+        : 'الصافي ' + Fmt.kg(net) + ' كغم   (' + Fmt.kg(G) + ' − ' + N + ' × ' + Fmt.kg(W) + ')';
+      netText.style.color = net !== null && net <= 0 ? C.bad : C.primary;
+      qty.dispatchEvent(new Event('input'));
+    }
+    for (const x of [g, n, w]) { x.addEventListener('input', calc); x.addEventListener('change', () => qty.dispatchEvent(new Event('change'))); }
+    const setOn = v => {
+      on = v; inner.style.display = on ? '' : 'none'; qtyBox.style.display = on ? 'none' : '';
+      if (on) { calc(); setTimeout(() => g.focus(), 30); } else { qty.dispatchEvent(new Event('input')); setTimeout(() => qty.focus(), 30); }
+    };
+    const tg = ui.toggle('قائم (الوزن مع السلال)', on, setOn); tg.classList.add('cr-toggle'); tg.firstChild.style.fontWeight = '700';
+    box.append(tg, qtyBox, inner);
+    inner.style.display = on ? '' : 'none'; qtyBox.style.display = on ? 'none' : '';
+    calc();
+    return {
+      box, get on() { return on; },
+      focus() { (on ? g : qty).focus(); },
+      read() {
+        if (!on) return null;
+        const [G, N, W] = vals();
+        if (G === null || G <= 0) { g.setError('اكتب الوزن القائم'); return false; }
+        if (N === null || N <= 0 || !Number.isInteger(N)) { n.setError('اكتب عدد السلال'); return false; }
+        if (W === null || W <= 0) { w.setError('اكتب وزن السلة'); return false; }
+        if (Fmt.round3(G - N * W) <= 0) { g.setError('الصافي صفر أو أقل — راجع القائم وعدد السلال'); return false; }
+        return { gross: Fmt.round3(G), crates: N, crateWeight: Fmt.round3(W) };
+      }
+    };
   }
 };
 
@@ -1565,23 +1642,25 @@ Screens.sale = function (_, params) {
     const [qb, q] = ui.field('الكمية (كغم)', edit ? Fmt.kg(edit.qty) : '', 'number'); q.id = 'qty-in';
     const last = edit ? edit.price : Prefs.lastPrice(customer ? customer.id : 0, item.name);
     const [pb, p] = ui.field('السعر للكيلو', last != null ? Fmt.money3(last).replace(/0+$/, '').replace(/\.$/, '') : '', 'number'); p.id = 'price-in';
-    box.append(m(qb, { top: 8 }), pb);
+    const crate = Crate.block(mm, qb, q, edit);
+    box.append(m(crate.box, { top: 8 }), pb);
     if (item.minPrice != null) box.append(ui.text('أقل سعر: ' + Fmt.money3(item.minPrice), 12.5, false, C.muted));
     const buttons = [
       { label: 'تم', role: 'pos', keep: true, click: d => {
+        const cr = crate.read(); if (cr === false) return;
         const qv = Fmt.parse(q.value); const qty = qv === null ? null : Fmt.round3(qv); const price = Fmt.parse(p.value);
         if (qty === null || qty <= 0) { q.setError('اكتب الكمية'); return; }
         if (price === null || price < 0) { p.setError('اكتب السعر'); return; }
         const min = item.minPrice;
         if (min != null && price < min && !mm.allowed('السماح بالبيع بأقل من أقل سعر', true)) { p.setError('أقل من أقل سعر ' + Fmt.money3(min)); return; }
-        if (edit) { edit.qty = qty; edit.price = price; } else lines.push({ item, qty, price });
+        if (edit) { edit.qty = qty; edit.price = price; Crate.put(edit, cr); } else lines.push(Crate.put({ item, qty, price }, cr));
         Dlg.close(d, refresh);
       } },
       { label: 'إلغاء', role: 'neg' }
     ];
     if (edit) buttons.push({ label: 'حذف السطر', role: 'neu', click: () => { lines.splice(lines.indexOf(edit), 1); refresh(); } });
     Dlg.show({ title: edit ? 'تعديل السطر' : 'إضافة صنف', content: box, buttons });
-    setTimeout(() => q.focus(), 60);
+    setTimeout(() => crate.focus(), 60);
   }
   const amountOf = l => Fmt.round2(l.qty * l.price);
   const total = () => Fmt.round2(lines.reduce((s, l) => s + amountOf(l), 0));
@@ -1601,6 +1680,7 @@ Screens.sale = function (_, params) {
       const a = ui.text(Fmt.money(amountOf(l)), 16, true, C.primary); a.dir = 'ltr'; top.append(a);
       row.append(top);
       row.append(ui.text(Fmt.kg(l.qty) + ' كغم × ' + Fmt.money3(l.price), 13.5, false, C.muted));
+      if (l.gross != null) row.append(ui.text(Crate.text(l), 12.5, false, C.muted));
       const min = l.item.minPrice;
       if (min != null && l.price < min) row.append(ui.text('⚠ أقل من أقل سعر ' + Fmt.money3(min), 12.5, true, C.warn));
       linesBox.append(row);
@@ -1628,7 +1708,7 @@ Screens.sale = function (_, params) {
     if (!number) { info('لا توجد أرقام فواتير', 'اتصل بالإنترنت واضغط «مزامنة» ليصلك رقم جديد من المكتب، ثم احفظ.'); return; }
     saved = true; S.hideFooter();
     const id = Fmt.uuid();
-    const arr = lines.map(l => ({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price }));
+    const arr = lines.map(l => Object.assign({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price }, Crate.fields(l)));
     const p = { id, number, day, time: Fmt.time(), customer_id: c.id, customer_name: c.name, customer_number: c.number,
       receipt_type: credit ? 'ذمم' : 'نقدي', lines: arr, paid, prev_balance: c.totalDue, printed_at: Fmt.now() };
     if (paid > 0) p.payment_id = Fmt.uuid();
@@ -1648,9 +1728,9 @@ Screens.sale = function (_, params) {
     if (!reason) { reasonEdit.setError('اكتب سبب التعديل'); toast('اكتب سبب التعديل'); return; }
     saved = true; S.hideFooter();
     const j = editDoc.json; const number = str(j, 'number');
-    const arr = lines.map(l => ({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price }));
+    const arr = lines.map(l => Object.assign({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price }, Crate.fields(l)));
     const p = { id: editDoc.id, number, day, time: str(j, 'time') || Fmt.time(), customer_id: c.id, customer_name: c.name, customer_number: c.number,
-      receipt_type: credit ? 'ذمم' : 'نقدي', lines: arr, paid, prev_balance: num(j.prev_balance), printed_at: str(j, 'printed_at') || Fmt.now(), reason, total: tot };
+      receipt_type: credit ? 'ذمم' : 'نقدي', lines: arr, paid, prev_balance: num(j.prev_balance), printed_at: str(j, 'printed_at') || Fmt.now(), reason, total: tot, cw: 1 };
     try {
       // an invoice still on the phone only: change it in place; a sent one: queue the change
       const own = Store.out(editDoc.id);
@@ -1671,7 +1751,7 @@ Screens.sale = function (_, params) {
     const j = editDoc.json; const c = mm.customer(num(j.customer_id)) || mm.customers.find(x => x.name === str(j, 'customer_name'));
     if (c) setCustomer(c);
     credit = str(j, 'receipt_type') === 'ذمم';
-    for (const l of (j.lines || [])) { const it = mm.item(str(l, 'item')); if (it) lines.push({ item: it, qty: Fmt.round3(num(l.qty)), price: num(l.price) }); else toastLong('الصنف ' + str(l, 'item') + ' لم يعد موجوداً — أُسقط من الفاتورة'); }
+    for (const l of (j.lines || [])) { const it = mm.item(str(l, 'item')); if (it) lines.push(Object.assign({ item: it, qty: Fmt.round3(num(l.qty)), price: num(l.price) }, Crate.from(l))); else toastLong('الصنف ' + str(l, 'item') + ' لم يعد موجوداً — أُسقط من الفاتورة'); }
     const p0 = editDoc.local ? j : serverInvoiceOf(j, day);
     paidEdit.value = credit ? String(Fmt.round2(num(p0.paid))) : '';
   }
@@ -1948,18 +2028,20 @@ Screens.purchase = function () {
     box.append(ui.text(item.name, 18, true, C.blue));
     const [qb, q] = ui.field('الوزن (كغم)', edit ? Fmt.kg(edit.qty) : '', 'number'); q.id = 'qty-in';
     const [pb, p] = ui.field('السعر', edit ? String(edit.price) : '', 'number'); p.id = 'price-in';
-    box.append(m(qb, { top: 8 }), pb);
+    const crate = Crate.block(mm, qb, q, edit);
+    box.append(m(crate.box, { top: 8 }), pb);
     const buttons = [
       { label: 'تم', role: 'pos', keep: true, click: d => {
+        const cr = crate.read(); if (cr === false) return;
         const qty = Fmt.parse(q.value); const price = Fmt.parse(p.value) ?? 0;
         if (qty === null || qty === 0) { q.setError('اكتب الوزن'); return; }
-        if (edit) { edit.qty = qty; edit.price = price; } else lines.push({ item, qty, price });
+        if (edit) { edit.qty = qty; edit.price = price; Crate.put(edit, cr); } else lines.push(Crate.put({ item, qty, price }, cr));
         Dlg.close(d, refresh);
       } },
       { label: 'إلغاء', role: 'neg' }];
     if (edit) buttons.push({ label: 'حذف', role: 'neu', click: () => { lines.splice(lines.indexOf(edit), 1); refresh(); } });
     Dlg.show({ title: 'سطر مشتريات', content: box, buttons });
-    setTimeout(() => q.focus(), 60);
+    setTimeout(() => crate.focus(), 60);
   }
   function refresh() {
     if (!S.live()) return;
@@ -1971,6 +2053,7 @@ Screens.purchase = function () {
       top.append(grow(ui.text(l.item.name + (l.price === 0 ? '  (مجاني)' : ''), 16, true)));
       const a = ui.text(Fmt.money(l.qty * l.price), 16, true, C.blue); a.dir = 'ltr'; top.append(a);
       row.append(top, ui.text(Fmt.kg(l.qty) + ' كغم × ' + Fmt.money3(l.price), 13.5, false, C.muted));
+      if (l.gross != null) row.append(ui.text(Crate.text(l), 12.5, false, C.muted));
       linesBox.append(row);
     }
     totalText.textContent = Fmt.kg(lines.reduce((s, l) => s + l.qty, 0)) + ' كغم  ·  ' + Fmt.money(lines.reduce((s, l) => s + l.qty * l.price, 0)) + ' د.ا';
@@ -1981,7 +2064,7 @@ Screens.purchase = function () {
   async function save() {
     if (!company) { toast('اختر الشركة'); return; }
     if (!lines.length) { toast('أضف صنفاً'); return; }
-    const p = { batch, day, company, note: note.value.trim(), lines: lines.map(l => ({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price })) };
+    const p = { batch, day, company, note: note.value.trim(), lines: lines.map(l => Object.assign({ item: l.item.name, item_id: l.item.id, qty: Fmt.round3(l.qty), price: l.price }, Crate.fields(l))) };
     if (saved) return;
     saved = true; S.hideFooter();
     try {
@@ -2227,6 +2310,7 @@ Screens.list = function (mode) {
       r.append(grow(ui.text(str(l, 'item'), 14.5, true)));
       const a = ui.text(Fmt.kg(num(l.qty)) + ' × ' + Fmt.money3(num(l.price)) + ' = ' + Fmt.money(Fmt.round2(num(l.qty) * num(l.price))), 13.5); a.dir = 'ltr'; r.append(a);
       box.append(r);
+      if (Crate.from(l).gross != null) { const ct = ui.text(Crate.text(Crate.from(l)), 12.5, false, C.muted); ct.style.padding = '0 0 4px'; box.append(ct); }
     }
     box.append(kv('الاجمالي', Fmt.money(tot) + ' د.ا', true));
     if (p.paid != null) box.append(kv('المدفوع', Fmt.money(num(p.paid)) + ' د.ا'), kv('المتبقي على الفاتورة', Fmt.money(Fmt.round2(tot - num(p.paid))) + ' د.ا'));
@@ -2386,6 +2470,7 @@ Screens.transfer = function (mode) {
         const c = ui.card(C.warnSoft, C.line);
         c.append(ui.text(str(o.payload, 'item') + ' · ' + Fmt.kg(num(o.payload.qty)) + ' كغم', 16, true));
         c.append(ui.text('من ' + str(o.payload, 'from') + ' إلى ' + str(o.payload, 'to') + ' · ' + Fmt.pretty(o.day), 13, false, C.muted));
+        if (Crate.from(o.payload).gross != null) c.append(ui.text(Crate.text(Crate.from(o.payload)), 12.5, false, C.muted));
         const pl = o.status === Store.FAILED ? ui.pill('مرفوض: ' + o.error, C.bad, C.surface) : ui.pill('⏳ لم يُرسل', C.warn, C.surface); pl.style.alignSelf = 'flex-start'; pl.style.whiteSpace = 'normal';
         c.append(pl);
         body.append(c);
@@ -2439,7 +2524,8 @@ Screens.transfer = function (mode) {
     const [tb, toView] = ui.chooser('إلى', l.to, () => choose('إلى', names, i => { l.to = names[i]; toView.setValue(l.to); warn(l); maybeNext(l); })); toView.classList.add('tr-to');
     const [qb, qty] = ui.field('الكمية (كغم)', '', 'number'); qty.classList.add('tr-qty'); l.qty = qty;
     qty.addEventListener('input', () => { count(); }); qty.addEventListener('change', () => maybeNext(l));
-    c.append(ib, fb, tb, qb); l.card = c; lines.push(l); linesBox.append(c); count();
+    l.crate = Crate.block(mm, qb, qty, null);
+    c.append(ib, fb, tb, l.crate.box); l.card = c; lines.push(l); linesBox.append(c); count();
   }
   const warn = l => { if (!other && l.from && l.to && l.from !== mm.myPlace && l.to !== mm.myPlace) toast('يجب أن يكون التحويل من سيارتك (' + mm.myPlace + ') أو إليها'); };
   // the last line filled → open another one
@@ -2460,17 +2546,18 @@ Screens.transfer = function (mode) {
       if (!l.item) { toast('اختر الصنف في كل سطر'); return; }
       if (!l.from || !l.to) { toast('اختر من وإلى في كل سطر'); return; }
       if (l.from === l.to) { toast('«من» و«إلى» متشابهان في ' + l.item); return; }
+      const cr = l.crate.read(); if (cr === false) { toast('أكمل القائم وعدد السلال لـ ' + l.item); return; }
       if (q === null || q <= 0) { toast('اكتب الكمية لـ ' + l.item); return; }
       if (!other && l.from !== mm.myPlace && l.to !== mm.myPlace) { toast('يجب أن يكون التحويل من سيارتك أو إليها'); return; }
-      ready.push({ item: l.item, from: l.from, to: l.to, qty: q });
+      ready.push(Crate.put({ item: l.item, from: l.from, to: l.to, qty: q }, cr));
     }
     if (!ready.length) { toast('أضف تحويلاً واحداً على الأقل'); return; }
-    const msg = ready.map(r => r.item + ' · ' + Fmt.kg(r.qty) + ' كغم · ' + r.from + ' ← ' + r.to).join('\n');
+    const msg = ready.map(r => r.item + ' · ' + Fmt.kg(r.qty) + ' كغم · ' + r.from + ' ← ' + r.to + (r.gross != null ? '\n   ' + Crate.text(r) : '')).join('\n');
     confirmDlg('تأكيد ' + ready.length + ' تحويل', msg, 'حفظ', async () => {
       if (saving) return; saving = true;
       for (const r of ready) {
         const id = Fmt.uuid(); const it = mm.item(r.item);
-        const p = { id, day, item: r.item, item_id: it ? it.id : null, from: r.from, to: r.to, qty: r.qty, note: note.value.trim() };
+        const p = Object.assign({ id, day, item: r.item, item_id: it ? it.id : null, from: r.from, to: r.to, qty: r.qty, note: note.value.trim() }, Crate.fields(r));
         await Store.add('transfer', id, day, r.item + ' · ' + r.from + ' ← ' + r.to, 0, p);
       }
       Sync.run(false);
