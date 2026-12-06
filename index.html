@@ -132,7 +132,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.0',
+  VERSION: '3.1',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2005,8 +2005,8 @@ Screens.customers = function (mode) {
       else if (i === 2) statement(c);
     }, i => { if (i === 3) { location.href = 'tel:' + c.phone.replace(/[^\d+]/g, ''); return true; } return false; });
   }
-  async function statement(c) {
-    const to = Fmt.today(); const from = to.substring(0, 8) + '01';
+  async function statement(c, from, to) {
+    to = to || Fmt.today(); from = from || to.substring(0, 8) + '01';
     toast('جارٍ تحميل الكشف…');
     let r;
     try { r = await Api.obj('app_statement', { p_token: Prefs.token, p_customer: c.id, p_from: from, p_to: to }); }
@@ -2021,6 +2021,32 @@ Screens.customers = function (mode) {
     let bal = cu.opening_due != null ? num(cu.opening_due) : num(cu.opening);   // the debt before cheques: a cheque counts once collected
     const box = ui.vbox(); box.id = 'stmt-box';
     box.append(ui.text(c.name + ' — من ' + Fmt.pretty(str(r, 'from')) + ' إلى ' + Fmt.pretty(str(r, 'to')), 15, true));
+    // the period: ready-made choices, or any two dates
+    let dlg = null;
+    const T = Fmt.today(), yy = +T.slice(0, 4), mm = +T.slice(5, 7);
+    const ym = (y, m) => { while (m < 1) { m += 12; y--; } return [y, m]; };
+    const first = (y, m) => { [y, m] = ym(y, m); return y + '-' + p2(m) + '-01'; };
+    const last = (y, m) => { [y, m] = ym(y, m); return y + '-' + p2(m) + '-' + p2(new Date(y, m, 0).getDate()); };
+    const reload = (f, t) => {
+      if (!f || !t || f > t) { toast('تاريخ «من» يجب أن يكون قبل «إلى»'); return; }
+      if (t > T) t = T;
+      Dlg.close(dlg, () => statement(c, f, t));
+    };
+    const chips = el('div', { id: 'stmt-period', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px 0 4px' } });
+    [['هذا الشهر', first(yy, mm), T], ['الشهر الماضي', first(yy, mm - 1), last(yy, mm - 1)], ['آخر 3 أشهر', first(yy, mm - 2), T],
+     ['هذه السنة', yy + '-01-01', T], ['منذ البداية', '2000-01-01', T]].forEach(([label, f, t]) => {
+      const on = str(r, 'from') === f && str(r, 'to') === t;
+      const ch = el('div', { class: 'per-chip', role: 'button', style: { fontSize: fs(13.5), fontWeight: '600', padding: '8px 12px', borderRadius: '8px', border: '1px solid ' + (on ? C.primary : C.line), cursor: 'pointer', background: on ? C.primary : C.surface, color: on ? '#fff' : C.text } }, label);
+      ch.onclick = () => reload(f, t); chips.append(ch);
+    });
+    box.append(chips);
+    const dates = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', paddingBottom: '8px' } });
+    const mkDate = (id, v) => el('input', { type: 'date', class: 'fld', id, value: v, max: T, style: { minHeight: '44px', padding: '6px 8px', fontSize: fs(14), flex: '1 1 110px', minWidth: '0' } });
+    const dFrom = mkDate('stmt-from', str(r, 'from') > '2000-01-01' ? str(r, 'from') : ''), dTo = mkDate('stmt-to', str(r, 'to') || T);
+    const goBtn = el('button', { class: 'btn k3', type: 'button', id: 'stmt-go', style: { width: 'auto', minHeight: '44px', margin: '0', padding: '6px 14px', fontSize: fs(14), flex: '1 1 100%' } }, 'عرض هذه الفترة');
+    goBtn.onclick = () => reload(dFrom.value, dTo.value);
+    dates.append(ui.text('من', 13, false, C.muted), dFrom, ui.text('إلى', 13, false, C.muted), dTo, goBtn);
+    box.append(dates);
     box.append(ui.row('الرصيد السابق (قبل تحصيل الشيكات)', Fmt.money(bal), true));
     const printRows = [];
     for (const x of (r.rows || [])) {
@@ -2036,7 +2062,7 @@ Screens.customers = function (mode) {
       box.append(ui.row('منها شيكات لم تُحصّل بعد', Fmt.money(chq), false, C.blue, 14));
       box.append(ui.row('الذمة بعد تحصيل الشيكات', Fmt.money(bal - chq), false, C.muted, 14));
     }
-    Dlg.show({ title: 'كشف حساب', content: box, buttons: [
+    dlg = Dlg.show({ title: 'كشف حساب', content: box, buttons: [
       { label: 'طباعة', role: 'pos', click: async () => {
         await logoReady;
         const s = new Slip(Prefs.paperDots, Prefs.printLogo).header('كشف حساب عميل');
