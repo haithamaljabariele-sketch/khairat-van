@@ -111,6 +111,27 @@ button,input,select,textarea{font-family:inherit}
   #print-area{display:block}
   #print-img{width:var(--paper);display:block}
 }
+/* kx 1 · one motion language: quick 150, standard 240; arrive decelerating, direction follows the navigation */
+:root{--e:cubic-bezier(.2,0,0,1);--t1:150ms;--t2:240ms}
+.btn,.tile{transition:transform 100ms var(--e),box-shadow 100ms var(--e),background-color var(--t1) var(--e)}
+.seg,.tab,.chooser,.list-it,.bar-act,.dlg-btn,.fld,.click{transition:background-color var(--t1) var(--e),border-color var(--t1) var(--e),color var(--t1) var(--e),box-shadow var(--t1) var(--e),opacity var(--t1) var(--e),filter var(--t1) var(--e)}
+.sw span,.sw span:before{transition:background-color var(--t1) var(--e),transform var(--t1) var(--e)}
+.dlg-ov{animation:fadein var(--t1) var(--e)}
+.dlg{animation:risein var(--t2) var(--e)}
+.tab.on::before{animation:kxTab var(--t2) var(--e)}
+@keyframes kxTab{from{transform:scaleX(.25);opacity:0}}
+.scroll.kx-fwd>.body{animation:kxFwd var(--t2) var(--e) both}
+.scroll.kx-back>.body{animation:kxBack var(--t2) var(--e) both}
+@keyframes kxFwd{from{opacity:0;transform:translateX(-18px)}}
+@keyframes kxBack{from{opacity:0;transform:translateX(18px)}}
+#toast{transition:opacity var(--t2) var(--e),transform var(--t2) var(--e);transform:translateX(-50%) translateY(10px)}
+#toast.on{transform:translateX(-50%)}
+.bar-act{min-height:44px}
+:root{--ok:#17733A}
+.btn.k0{box-shadow:0 3px 0 #115a2d}
+.chooser:active,.seg:not(.off):active{background:var(--primarySoft)}
+button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 4px var(--sun)}
+.bar button:focus-visible{outline-color:var(--sun);box-shadow:none}
 </style>
 </head>
 <body>
@@ -132,7 +153,7 @@ button,input,select,textarea{font-family:inherit}
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.1',
+  VERSION: '3.2',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -164,7 +185,7 @@ const ICON = {
 function iconSvg(emoji) { const p = ICON[String(emoji).replace(/\uFE0F/g, '')]; return p ? '<svg class="svgi" viewBox="0 0 24 24" aria-hidden="true">' + p + '</svg>' : null; }
 const C = {
   primary: '#1B2F5E', primaryDark: '#132349', primarySoft: '#E4EAF6', bg: '#E6EAF1', surface: '#FFFFFF',
-  text: '#131A2B', muted: '#59647B', line: '#D0D7E4', ok: '#1F8F48', okSoft: '#E0F3E6', warn: '#855600',
+  text: '#131A2B', muted: '#59647B', line: '#D0D7E4', ok: '#17733A', okSoft: '#E0F3E6', warn: '#855600',
   warnSoft: '#FDF0CC', bad: '#B3322B', badSoft: '#FBE7E5', van2: '#A2621A', blue: '#3565C0', blueSoft: '#E3EBFA',
   purple: '#6B4FA0', purpleSoft: '#EEE8F6', white: '#FFFFFF', transparent: 'transparent'
 };
@@ -795,7 +816,7 @@ const ui = {
     const box = ui.vbox(); box.style.marginBottom = '8px';
     const l = ui.text(label, 13, false, C.muted); l.style.padding = '0 2px 3px'; box.append(l);
     const e = el('input', { class: 'fld', autocomplete: 'off', placeholder: hint || null, style: { fontSize: 'max(16px, ' + fs(17) + ')' } });
-    e.value = value || '';
+    e.value = value || ''; e.setAttribute('aria-label', label);
     if (type === 'number') { e.type = 'text'; e.inputMode = 'decimal'; }
     else if (type === 'int') { e.type = 'text'; e.inputMode = 'numeric'; e.setAttribute('pattern', '[0-9]*'); }
     else if (type === 'phone') { e.type = 'tel'; }
@@ -1122,7 +1143,7 @@ function screen(title, back = true) {
   const bar = el('div', { class: 'bar' });
   if (back) { const a = el('button', { class: 'back', type: 'button', 'aria-label': 'رجوع' }, '→'); a.onclick = () => Nav.finish(); bar.append(a); }
   const t = ui.text(title, 19, true, '#fff'); t.classList.add('bar-t'); bar.append(t);
-  const scroll = el('div', { class: 'scroll' });
+  const scroll = el('div', { class: 'scroll' + (screen.h === Nav.curHash ? '' : Nav.curDepth < (screen.d || 0) ? ' kx-back' : ' kx-fwd') }); screen.h = Nav.curHash; screen.d = Nav.curDepth;
   const body = ui.vbox(14); body.classList.add('body'); scroll.append(body);
   const footer = el('div', { class: 'footer', style: { display: 'none' } });
   app.append(bar, scroll, footer);
