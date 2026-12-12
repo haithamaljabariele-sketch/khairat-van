@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.2',
+  VERSION: '3.3',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -988,6 +988,7 @@ const Dlg = {
         if (d.closing) return;
         if (b.keep) { b.click && b.click(d); return; }
         if (b.now) { b.now(d); }
+        if (b.role !== 'neg' && Nav.entry) Nav.dirty = true;   // a line added or a choice made through a dialog counts as typed
         Dlg.close(d, b.click ? () => b.click(d) : null);
       }; d['btn_' + b.role] = e; return e; };
       bs.filter(b => b.role === 'neu').forEach(b => bar.append(mk(b)));
@@ -997,7 +998,8 @@ const Dlg = {
       box.append(bar);
     }
     ov.append(box);
-    ov.addEventListener('click', e => { if (e.target === ov && d.cancelable && !d.closing) Dlg.close(d, null); });
+    // a dialog that is being typed in closes only by its own buttons
+    ov.addEventListener('click', e => { if (e.target === ov && d.cancelable && !d.closing && !box.querySelector('input,textarea,select')) Dlg.close(d, null); });
     d.ov = ov; d.box = box; d.content = cont;
     Dlg.stack.push(d);
     $('#dlgs').append(ov);
@@ -1112,10 +1114,14 @@ const Nav = {
   go(route) { Nav._leave(); history.pushState({ d: Nav.curDepth + 1 }, '', '#' + route); Nav.render(); },
   replace(route, d = 0) { Nav._leave(); history.replaceState({ d }, '', '#' + route); Nav.render(); },
   /** like Activity.finish(): back to the screen that opened this one */
-  finish() { if (Nav.curDepth > 0) history.back(); else Nav.replace('/home'); },
+  finish() { Nav.dirty = false; if (Nav.curDepth > 0) history.back(); else Nav.replace('/home'); },
+  /** the user's own way out of an entry screen: with something typed it asks first */
+  back() { if (Nav.dirty) Nav.askLeave(); else Nav.finish(); },
+  askLeave() { Dlg.show({ title: 'لم يُحفظ بعد', content: 'ما كتبته في هذه الشاشة لم يُحفظ.', buttons: [{ label: 'خروج بلا حفظ', role: 'neg', click: () => Nav.finish() }, { label: 'البقاء', role: 'pos' }] }); },
   _leave() { const f = Nav.onLeave; Nav.onLeave = null; if (f) try { f(); } catch (e) { console.error(e); } },
   onPop() {
-    if (location.hash === Nav.curHash && Nav.depth() === Nav.curDepth) return;   // a dialog's entry, already handled
+    if (location.hash === Nav.curHash && Nav.depth() === Nav.curDepth) { if (Nav.askAfter) { Nav.askAfter = false; Nav.askLeave(); } return; }   // a dialog's entry, already handled
+    if (Nav.dirty) { Nav.askAfter = true; history.go(1); return; }   // the phone's back key on a typed-in screen: stay and ask
     Nav._leave(); Nav.render();
   },
   live(tok) { return tok === Nav.tok; },
@@ -1128,7 +1134,7 @@ const Nav = {
     let name = parts[0] || 'home';
     if (!Prefs.signedIn && name !== 'login') { history.replaceState({ d: 0 }, '', '#/login'); name = 'login'; }
     else if (Prefs.signedIn && name === 'login') { history.replaceState({ d: 0 }, '', '#/home'); name = 'home'; }
-    Nav.curHash = location.hash; Nav.curDepth = Nav.depth(); Nav.tok++;
+    Nav.curHash = location.hash; Nav.curDepth = Nav.depth(); Nav.tok++; Nav.dirty = false; Nav.entry = ['sale', 'collection', 'purchase', 'money', 'bank', 'transfer'].includes(name);
     const fn = Screens[name] || Screens.home;
     try { fn(parts[1] || '', params); } catch (e) { console.error(e); toastLong('خطأ: ' + e.message); }
   }
@@ -1141,10 +1147,11 @@ function screen(title, back = true) {
   applyScale();
   const app = $('#app'); app.innerHTML = '';
   const bar = el('div', { class: 'bar' });
-  if (back) { const a = el('button', { class: 'back', type: 'button', 'aria-label': 'رجوع' }, '→'); a.onclick = () => Nav.finish(); bar.append(a); }
+  if (back) { const a = el('button', { class: 'back', type: 'button', 'aria-label': 'رجوع' }, '→'); a.onclick = () => Nav.back(); bar.append(a); }
   const t = ui.text(title, 19, true, '#fff'); t.classList.add('bar-t'); bar.append(t);
+  const mark = () => { if (Nav.entry) Nav.dirty = true; };
   const scroll = el('div', { class: 'scroll' + (screen.h === Nav.curHash ? '' : Nav.curDepth < (screen.d || 0) ? ' kx-back' : ' kx-fwd') }); screen.h = Nav.curHash; screen.d = Nav.curDepth;
-  const body = ui.vbox(14); body.classList.add('body'); scroll.append(body);
+  const body = ui.vbox(14); body.classList.add('body'); scroll.append(body); body.addEventListener('input', mark); body.addEventListener('change', mark);
   const footer = el('div', { class: 'footer', style: { display: 'none' } });
   app.append(bar, scroll, footer);
   return {
@@ -1152,7 +1159,7 @@ function screen(title, back = true) {
     setTitle(s) { t.textContent = s; },
     barAction(label, fn) { const x = el('button', { class: 'bar-act', type: 'button', style: { fontSize: fs(15) } }, label); x.onclick = fn; bar.append(x); return x; },
     showFooter(...views) { footer.innerHTML = ''; views.forEach(v => footer.append(v)); footer.style.display = ''; },
-    hideFooter() { footer.style.display = 'none'; },
+    hideFooter() { footer.style.display = 'none'; Nav.dirty = false; Nav.entry = false; },   // called once the screen's work is saved
     live() { return Nav.live(this.tok); }
   };
 }
