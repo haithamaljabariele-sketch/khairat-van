@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.3',
+  VERSION: '3.4',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2075,6 +2075,8 @@ Screens.customers = function (mode) {
     goBtn.onclick = () => reload(dFrom.value, dTo.value);
     dates.append(ui.text('من', 13, false, C.muted), dFrom, ui.text('إلى', 13, false, C.muted), dTo, goBtn);
     box.append(dates);
+    const det = !!Prefs._g('stmt_detail', false);
+    box.append(ui.segments(['كشف عام', 'كشف مفصّل'], det ? 1 : 0, i => { Prefs._s('stmt_detail', i === 1); Dlg.close(dlg, () => showStatement(c, r)); }));
     box.append(ui.row('الرصيد السابق (قبل تحصيل الشيكات)', Fmt.money(bal), true));
     const printRows = [];
     for (const x of (r.rows || [])) {
@@ -2082,6 +2084,8 @@ Screens.customers = function (mode) {
       bal += d - cr;
       box.append(ui.row(Fmt.pretty(str(x, 'day')) + '  ' + str(x, 'kind') + ' ' + str(x, 'ref'), (d > 0 ? '+' + Fmt.money(d) : cr > 0 ? '−' + Fmt.money(cr) : '—') + '  =  ' + Fmt.money(bal), false, C.text, 13));
       printRows.push([str(x, 'day').slice(-5).replace('-', '/') + ' ' + str(x, 'ref'), d > 0 ? Fmt.plainMoney(d) : '', cr > 0 ? Fmt.plainMoney(cr) : '', Fmt.plainMoney(bal)]);
+      if (det) { for (const l of (x.lines || [])) { const t = '   ' + str(l, 'item') + '  ' + Fmt.round3(num(l.qty)) + ' × ' + num(l.price).toFixed(3); box.append(ui.row(t, Fmt.money(num(l.total)), false, C.muted, 12.5)); printRows.push(['  ' + str(l, 'item') + ' ' + Fmt.round3(num(l.qty)) + '×' + num(l.price).toFixed(3), Fmt.plainMoney(num(l.total)), '', '']); }
+        const nt = str(x, 'note'); if (nt && nt !== str(x, 'ref') && !(x.lines || []).length) { box.append(ui.row('   ' + nt, '', false, C.muted, 12.5)); printRows.push(['  ' + nt, '', '', '']); } }
     }
     box.append(ui.divider());
     const chq = num(cu.cheques_pending);
@@ -2093,7 +2097,7 @@ Screens.customers = function (mode) {
     dlg = Dlg.show({ title: 'كشف حساب', content: box, buttons: [
       { label: 'طباعة', role: 'pos', click: async () => {
         await logoReady;
-        const s = new Slip(Prefs.paperDots, Prefs.printLogo).header('كشف حساب عميل');
+        const s = new Slip(Prefs.paperDots, Prefs.printLogo).header(det ? 'كشف حساب عميل مفصّل' : 'كشف حساب عميل');
         s.pair('العميل', c.name, s.bold, s.bold).pair('من', Fmt.pretty(str(r, 'from'))).pair('إلى', Fmt.pretty(str(r, 'to')));
         s.pair('الرصيد السابق', Fmt.plainMoney(cu.opening_due != null ? num(cu.opening_due) : num(cu.opening))).divider(false);
         s.table(['البيان', 'مدين', 'دائن', 'الرصيد'], printRows, [0.2, 0.16, 0.16]);
