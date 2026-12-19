@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.5',
+  VERSION: '3.6',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2301,13 +2301,15 @@ Screens.money = function (mode) {
   }
   chqBox.append(sumText); chqBox.style.display = 'none';
   b.append(chqBox);
-  const [bb, bank] = ui.field('البنك'); bank.id = 'dep-bank';
+  const BANKS = ['صفوة', 'الإسلامي']; let bankName = '';
+  const [bb, bankText] = ui.chooser('البنك', '', () => choose('اختر البنك', BANKS, i => { bankName = BANKS[i]; bankText.setValue(bankName); })); bankText.id = 'dep-bank';
   const [rb, ref] = ui.field('رقم إيصال البنك', '', 'text'); ref.id = 'dep-ref';
   b.append(bb, rb);
   photoButton('deposit', 'إيداع');
   const sb = ui.button('حفظ الإيداع', 0, async () => {
     if (!Store.hasPhoto('deposit', id)) { toast('صوّر إيصال البنك أولاً'); return; }
-    const p = { id, day, kind: cheques ? 'cheque' : 'cash', bank: bank.value.trim(), reference: ref.value.trim() };
+    if (!bankName) { toast('اختر البنك'); return; }
+    const p = { id, day, kind: cheques ? 'cheque' : 'cash', bank: bankName, reference: ref.value.trim() };
     let amt;
     if (cheques) {
       const sel = checks.filter(x => x[0].checked).map(x => x[1]);
