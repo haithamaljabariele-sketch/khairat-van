@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.6',
+  VERSION: '3.7',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1765,6 +1765,15 @@ Screens.sale = function (_, params) {
         if (price === null || price < 0) { p.setError('اكتب السعر'); return; }
         const min = item.minPrice;
         if (min != null && price < min && !mm.allowed('السماح بالبيع بأقل من أقل سعر', true)) { p.setError('أقل من أقل سعر ' + Fmt.money3(min)); return; }
+        if (mm.allowed('منع البيع بأكثر من المخزون الفعلي', false)) {
+          // what the van still holds by the last count: today's figure, less unsent invoices and the other lines of this one; no figure = nothing refused
+          const dd = DayData.load(Fmt.today());
+          if (dd) { let have = 0; for (const r of dd.arr('stock')) if (r.item === item.name) have = num(r.book);
+            for (const o of Store.pending()) if (o.kind === 'invoice') for (const l of (o.payload.lines || [])) if (l.item === item.name) have -= num(l.qty);
+            for (const l of lines) if (l !== edit && l.item.name === item.name) have -= num(l.qty);
+            const al = Fmt.parse(mm.setting('سماحية البيع فوق المخزون (كغم)')); const allow = al == null ? 5 : al;
+            if (qty > have + allow + 0.0005) { q.setError('في السيارة ' + Fmt.kg(Math.max(have, 0)) + ' كغم فقط — أدخل المشتريات أو التحويل الوارد أولاً'); return; } }
+        }
         if (edit) { edit.qty = qty; edit.price = price; Crate.put(edit, cr); } else lines.push(Crate.put({ item, qty, price }, cr));
         Dlg.close(d, refresh);
       } },
