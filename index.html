@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.10',
+  VERSION: '3.11',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1645,14 +1645,10 @@ Screens.home = function () {
     ]));
     { const now = StockNow.now(false); let sum = 0; for (const q of now.values()) sum += q;
       const sc = ui.card(); sc.classList.add('click'); sc.id = 'home-stock'; sc.onclick = () => go('/stock');
-      const df = StockNow.diffs(); let sh = 0, ex = 0; for (const x of df.values()) { if (x > 0) sh += x; else ex -= x; }
-      sc.append(ui.text('المخزون في السيارة الآن', 16, true, C.primary));
-      if (!now.size && !df.size) sc.append(ui.text('لا مخزون — أو لم تصل أرقام اليوم بعد', 13, false, C.muted));
-      for (const n of new Set([...now.keys(), ...df.keys()])) { const q = now.get(n) || 0, x = df.get(n);
-        sc.append(ui.row(n, Fmt.kg(q) + (x === undefined ? '' : '  ·  ' + StockNow.diffTag(x)), false, q < 0 || x > 0 ? C.bad : x < 0 ? C.warn : C.text, 14)); }
-      if (now.size || df.size) { sc.append(ui.divider()); sc.append(ui.row('المجموع', Fmt.kg(sum) + ' كغم', true, C.primary, 15));
-        if (sh > 0.05) sc.append(ui.row('مجموع النقص', Fmt.kg(sh) + ' كغم', true, C.bad, 14));
-        if (ex > 0.05) sc.append(ui.row('مجموع الزيادة', Fmt.kg(ex) + ' كغم', true, C.warn, 14)); }
+      sc.append(ui.text('المخزون الفعلي في السيارة الآن', 16, true, C.primary));
+      if (!now.size) sc.append(ui.text('لا مخزون — أو لم تصل أرقام اليوم بعد', 13, false, C.muted));
+      for (const [n, q] of now) sc.append(ui.row(n, Fmt.kg(q), false, q < 0 ? C.bad : C.text, 14));
+      if (now.size) { sc.append(ui.divider()); sc.append(ui.row('المجموع', Fmt.kg(sum) + ' كغم', true, C.primary, 15)); }
       content.append(sc); }
     content.append(ui.section('ابدأ'));
     content.append(ui.grid([
