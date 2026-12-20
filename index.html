@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.7',
+  VERSION: '3.8',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1578,11 +1578,14 @@ Screens.home = function () {
   function status(s) {
     const unsent = Store.unsentCount();
     const failed = Store.failed().length;
+    const mmS = Master.load();
     const last = Prefs.lastSync ? (p2(new Date(Prefs.lastSync).getHours()) + ':' + p2(new Date(Prefs.lastSync).getMinutes())) : 'لم تتم بعد';
     const line = ui.hbox(); line.style.paddingBottom = '8px'; line.style.gap = '6px';
     line.append(grow(ui.text(Fmt.dayName(Fmt.today()), 15, true)));
     line.append(unsent === 0 ? ui.pill('✓ كل شيء مُرسل · ' + last, C.ok, C.okSoft) : ui.pill('⏳ ' + unsent + ' بانتظار الإرسال', C.warn, C.warnSoft));
     content.append(line);
+    if (StockNow.countDue(mmS)) { const bn = ui.banner(StockNow.blocked(mmS) ? 'جرد الأمس لم يُدخل — لا بيع ولا شراء قبله. اضغط لإدخاله' : 'جرد الأمس لم يُدخل — اضغط لإدخاله', C.bad, C.badSoft); bn.classList.add('click'); bn.id = 'count-due'; bn.onclick = () => go('/stock/count'); content.append(bn); }
+    else if (StockNow.eveningDue(mmS)) { const bn = ui.banner('حان وقت جرد المساء — اضغط لإدخاله', C.warn, C.warnSoft); bn.classList.add('click'); bn.onclick = () => go('/stock/count'); content.append(bn); }
     if (failed > 0) { const bn = ui.banner('⚠ ' + failed + ' لم يقبلها المكتب — اضغط لمعرفة السبب', C.bad, C.badSoft); bn.classList.add('click'); bn.onclick = () => go('/list/unsent'); content.append(bn); }
     const miss = s.missing().length;
     if (miss > 0) { const bn = ui.banner('📷 ' + miss + ' بلا صورة — اضغط لتصويرها', C.bad, C.badSoft); bn.classList.add('click'); bn.onclick = () => go('/list/missing'); content.append(bn); }
@@ -1626,6 +1629,12 @@ Screens.home = function () {
       kpi('غير مودع في البنك', Fmt.money(und), und > 0.5 ? C.bad : C.ok),
       kpi('رصيد عملائي', Fmt.money(mm.customers.reduce((a, c) => a + c.totalDue, 0)))
     ]));
+    { const now = StockNow.now(false); let sum = 0; for (const q of now.values()) sum += q;
+      const sc = ui.card(); sc.classList.add('click'); sc.id = 'home-stock'; sc.onclick = () => go('/stock');
+      sc.append(ui.row('المخزون في السيارة الآن', Fmt.kg(sum) + ' كغم', true, C.primary, 16));
+      if (!now.size) sc.append(ui.text('لا مخزون — أو لم تصل أرقام اليوم بعد', 13, false, C.muted));
+      for (const [n, q] of now) sc.append(ui.row(n, Fmt.kg(q), false, q < 0 ? C.bad : C.text, 14));
+      content.append(sc); }
     content.append(ui.section('ابدأ'));
     content.append(ui.grid([
       ui.tile('🧾', 'فاتورة جديدة', C.primary, C.primarySoft, null, () => go('/sale')),
@@ -1692,6 +1701,7 @@ Screens.home = function () {
 Screens.sale = function (_, params) {
   const mm = Master.load();
   if (!mm) { toastLong('زامن أولاً'); Nav.finish(); return; }
+  if (StockNow.blocked(mm)) { toastLong('أدخل جرد الأمس أولاً — لا بيع ولا شراء قبله'); Nav.replace('/stock/count', Nav.depth()); return; }
   // editing an existing invoice: ?edit=<id>&day=<day> (allowed per van by the office)
   const editId = params.get('edit') || null; let editDoc = null;
   if (editId) {
@@ -2146,6 +2156,7 @@ Screens.customers = function (mode) {
 Screens.purchase = function () {
   const mm = Master.load();
   if (!mm) { toastLong('زامن أولاً'); Nav.finish(); return; }
+  if (StockNow.blocked(mm)) { toastLong('أدخل جرد الأمس أولاً — لا بيع ولا شراء قبله'); Nav.replace('/stock/count', Nav.depth()); return; }
   if (!mm.allowed('السماح بإدخال مشتريات', true)) { toastLong('إدخال المشتريات غير مسموح لهذه السيارة'); Nav.finish(); return; }
   const lines = []; let day = Fmt.today(); const batch = Fmt.uuid(); let saved = false;
   // a picture taken for something never saved must not go up on its own
@@ -2550,63 +2561,107 @@ Screens.bank = function () {
 };
 
 // ------------------------------------------------------------------ مخزون السيارة / الجرد الفعلي
-/** The van's stock today (from the database) and الجرد الفعلي (mode = count). */
+// what the van holds as this phone knows it: today's figures from the office, less the sales here that were not sent yet
+const StockNow = {
+  GATE: 'منع البيع والشراء قبل إدخال جرد الأمس', MAY: 'السماح بإدخال الجرد الفعلي',
+  rows() { const d = DayData.load(Fmt.today()); return d ? d.arr('stock') : []; },
+  /** item → kilos now by the last count (ledger: by the documents only); items at zero are left out */
+  now(ledger) { const out = new Map();
+    for (const r of StockNow.rows()) out.set(str(r, 'item'), num(ledger && r.book_ledger != null ? r.book_ledger : r.book));
+    for (const o of Store.pending()) if (o.kind === 'invoice' && o.day === Fmt.today()) for (const l of (o.payload.lines || [])) out.set(l.item, (out.get(l.item) || 0) - num(l.qty));
+    for (const [k, v] of [...out]) if (Math.abs(v) < 0.0005) out.delete(k);
+    return out; },
+  waiting(day) { return Store.pending().some(o => o.kind === 'count' && o.payload && o.payload.day === day); },
+  /** last night's count is missing: the office says so and none waits on this phone; no figures for today = never asked */
+  countDue(mm) { if (!mm || !mm.allowed(StockNow.MAY, false)) return false; const d = DayData.load(Fmt.today()); if (!d) return false;
+    return d.j.count_due === true && !StockNow.waiting(Fmt.daysBack(Fmt.today(), 1)); },
+  blocked(mm) { return !!mm && mm.allowed(StockNow.GATE, false) && StockNow.countDue(mm); },
+  eveningDue(mm) { if (!mm || !mm.allowed(StockNow.MAY, false) || new Date().getHours() < 18) return false;
+    return !StockNow.rows().some(r => r.counted != null) && !StockNow.waiting(Fmt.today()); },
+  /** the count was saved here: stop asking for it without waiting for the office */
+  counted(day) { if (day !== Fmt.daysBack(Fmt.today(), 1)) return; const d = DayData.load(Fmt.today()); if (!d) return; d.j.count_due = false; Store.setKv('day:' + Fmt.today(), JSON.stringify(d.j)); },
+  report() { const now = StockNow.now(false); let t = 'تقرير كميات — ' + (Prefs.vanName || 'السيارة') + '\n' + Fmt.dayName(Fmt.today()) + '\n\n', sum = 0;
+    if (!now.size) t += 'لا مخزون في السيارة\n';
+    for (const [n, q] of now) { t += n + ': ' + Fmt.kg(q) + ' كغم\n'; sum += q; }
+    return t + '\nالمجموع: ' + Fmt.kg(sum) + ' كغم'; }
+};
+/** The van's stock today — الفعلي and الدفتري each in its own box — and الجرد الفعلي (mode = count). */
 Screens.stock = function (mode) {
   const counting = mode === 'count';
   const mm = Master.load();
   const S = screen(counting ? 'الجرد الفعلي' : 'مخزون السيارة');
-  if (counting && !(mm && mm.allowed('السماح بإدخال الجرد الفعلي', false))) { toastLong('إدخال الجرد غير مسموح لهذه السيارة'); Nav.finish(); return; }
-  const inputs = new Map();
+  if (counting && !(mm && mm.allowed(StockNow.MAY, false))) { toastLong('إدخال الجرد غير مسموح لهذه السيارة'); Nav.finish(); return; }
+  let side = 0, morning = counting && StockNow.countDue(mm), allZero = false, query = ''; const typed = new Map(), pickSt = { company: null };
+  const seed = () => { for (const n of StockNow.now(false).keys()) if (!typed.has(n)) typed.set(n, ''); };
+  if (counting) seed();
+  const list = ui.vbox();
   const refetch = async (always) => {
     try { await Sync.fetchDay(Fmt.today()); }
     catch (e) { if (e instanceof ApiError && e.sessionEnded) { Sync.sessionEnded = true; Sync.afterRun(); return; } if (always) toast(errText(e)); }
     if (!S.live()) return;
-    if (always || ![...inputs.values()].some(i => i.value)) draw();
+    if (counting) seed(); drawList();
   };
   S.barAction('⟳', () => refetch(true));
   function draw() {
-    const body = S.body; body.innerHTML = ''; inputs.clear();
-    const d = DayData.load(Fmt.today());
-    const rows = d ? d.arr('stock') : [];
+    const body = S.body; body.innerHTML = '';
     const pendingSales = Store.pending().filter(o => o.kind === 'invoice').length;
-    if (pendingSales > 0) body.append(ui.banner('⏳ ' + pendingSales + ' فاتورة لم تُرسل بعد — الأرقام لا تشملها', C.warn, C.warnSoft));
-    if (counting) { const t = ui.text('اكتب الكمية الموجودة فعلاً في السيارة لكل صنف عددته. اترك الباقي فارغاً.', 14, false, C.muted); t.style.paddingBottom = '8px'; body.append(t); }
-    const names = [];
-    for (const r of rows) if (!names.includes(str(r, 'item'))) names.push(str(r, 'item'));
-    if (counting && mm) mm.items.forEach(i => { if (!names.includes(i.name)) names.push(i.name); });
-    if (!names.length) { body.append(ui.text('لا حركة مخزون اليوم بعد', 15, false, C.muted, true)); S.hideFooter(); return; }
-    for (const n of names) {
-      let r = null; for (const x of rows) if (str(x, 'item') === n) r = x;
-      const c = ui.card(); c.style.padding = '8px 12px';
-      const top = ui.hbox();
-      top.append(grow(ui.text(n, 16, true)));
-      const book = r ? num(r.book) : 0;
-      top.append(ui.text(Fmt.kg(book) + ' كغم', 16, true, book < 0 ? C.bad : C.primary));
-      c.append(top);
-      if (r) c.append(ui.text('بداية ' + Fmt.kg(num(r.opening)) + ' + مشتريات ' + Fmt.kg(num(r.purchases)) + ' + وارد ' + Fmt.kg(num(r.transfer_in)) + ' − صادر ' + Fmt.kg(num(r.transfer_out)) + ' − مبيعات ' + Fmt.kg(num(r.sold)), 12.5, false, C.muted));
-      if (r && r.counted != null) {
-        const diff = num(r.diff);
-        c.append(ui.text('الجرد: ' + Fmt.kg(num(r.counted)) + ' · ' + (diff > 0.05 ? 'نقص ' + Fmt.kg(diff) : diff < -0.05 ? 'زيادة ' + Fmt.kg(-diff) : 'مطابق'), 13, true, Math.abs(diff) > 0.05 ? C.warn : C.ok));
-      }
-      if (counting) {
-        const [fb, e] = ui.field('الموجود فعلاً (كغم)', r && r.counted != null ? Fmt.kg(num(r.counted)) : '', 'number');
-        e.dataset.item = n; inputs.set(n, e); c.append(fb);
-      }
-      body.append(c);
+    if (pendingSales > 0) body.append(ui.banner(pendingSales + ' فاتورة لم تُرسل بعد — خُصمت من الأرقام هنا', C.warn, C.warnSoft));
+    if (counting) {
+      if (StockNow.countDue(mm)) body.append(ui.banner('جرد الأمس لم يُدخل — أدخله الآن «صباحاً» قبل أي بيع', C.bad, C.badSoft));
+      const seg = ui.segments(['مساءً — بعد حركة اليوم', 'صباحاً — قبل البيع'], morning ? 1 : 0, i => { morning = i === 1; }); seg.id = 'count-when'; body.append(seg);
+      const lab = document.createElement('label'); lab.style.cssText = 'display:flex;gap:10px;align-items:center;min-height:44px;margin-bottom:8px;font-size:15px';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'count-zero'; cb.style.cssText = 'width:24px;height:24px;flex:none';
+      cb.onchange = () => { allZero = cb.checked; list.style.display = allZero ? 'none' : ''; };
+      lab.append(cb, document.createTextNode('لا يوجد أي مخزون في السيارة — الكل صفر')); body.append(lab);
+      const [sb, se] = ui.field('بحث باسم الصنف أو الشركة', query); se.id = 'count-q'; se.oninput = () => { query = se.value; drawList(); }; body.append(sb);
+      const add = ui.button('+ إضافة صنف للجرد', 1, addItem); add.id = 'count-add'; body.append(add);
+    } else {
+      body.append(ui.segments(['المخزون الفعلي', 'المخزون الدفتري'], side, i => { side = i; drawList(); }));
+      const sh = ui.button('مشاركة تقرير الكميات (واتساب)', 1, share); sh.id = 'stock-share'; body.append(sh);
     }
+    body.append(list); drawList();
     if (counting) { const sb = ui.button('حفظ الجرد', 0, saveCount); sb.id = 'count-save'; S.showFooter(sb); }
+    else if (mm && mm.allowed(StockNow.MAY, false)) S.showFooter(ui.button('إدخال الجرد', 0, () => go('/stock/count')));
   }
+  function addItem() {
+    const its = mm.items.filter(i => !typed.has(i.name)); if (!its.length) { toast('كل الأصناف في القائمة'); return; }
+    choose('أضف صنفاً للجرد', its.map(it => it.name + '  ·  ' + it.company), i => { typed.set(its[i].name, ''); drawList(); }, null, itemGroups(mm, its, pickSt));
+  }
+  function drawList() {
+    list.innerHTML = ''; const now = StockNow.now(!counting && side === 1);
+    if (!counting) {
+      if (!now.size) { list.append(ui.text('لا مخزون في السيارة الآن', 15, false, C.muted, true)); return; }
+      const box = ui.card(); let sum = 0;
+      box.append(ui.text(side === 1 ? 'الدفتري — حسب المستندات فقط' : 'الفعلي — آخر جرد وما تحرّك بعده', 13, false, C.muted));
+      for (const [n, q] of now) { box.append(ui.row(n, Fmt.kg(q) + ' كغم', true, q < 0 ? C.bad : C.text)); sum += q; }
+      box.append(ui.row('المجموع', Fmt.kg(sum) + ' كغم', true, C.primary, 16)); list.append(box); return;
+    }
+    const q = nameKey(query), names = [...typed.keys()].filter(n => { if (!q) return true; const it = mm.item(n); return nameKey(n).includes(q) || nameKey(it ? it.company : '').includes(q); });
+    if (!names.length) { list.append(ui.text(typed.size ? 'لا صنف بهذا الاسم في القائمة — أضفه بالزر' : 'اضغط «إضافة صنف» لكل صنف تعدّه', 14, false, C.muted, true)); return; }
+    for (const n of names) {
+      const row = ui.hbox(); row.classList.add('card'); row.style.cssText += ';padding:6px 10px;margin-bottom:6px;gap:8px;align-items:center';
+      const left = ui.vbox(); left.append(ui.text(n, 15, true), ui.text('في الدفتر ' + Fmt.kg(now.get(n) || 0), 12, false, C.muted)); row.append(grow(left));
+      const e = document.createElement('input'); e.type = 'text'; e.inputMode = 'decimal'; e.className = 'fld'; e.placeholder = 'كغم'; e.value = typed.get(n) || ''; e.dataset.item = n; e.setAttribute('aria-label', 'الموجود فعلاً من ' + n);
+      e.style.cssText = 'width:110px;flex:none;text-align:center;direction:ltr'; e.oninput = () => typed.set(n, e.value); row.append(e); list.append(row);
+    }
+  }
+  function share() { const t = StockNow.report();
+    if (navigator.share) navigator.share({ text: t }).catch(() => {}); else window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank'); }
   let savedCount = false;
   async function saveCount() {
     if (savedCount) return;
     const items = [];
-    for (const [n, e] of inputs) { const q = Fmt.parse(e.value); if (q === null) continue; items.push({ item: n, qty: q }); }
+    if (allZero) { const names = new Set(typed.keys()); mm.items.forEach(i => names.add(i.name)); for (const n of names) items.push({ item: n, qty: 0 }); }
+    else for (const [n, v] of typed) { const q = Fmt.parse(v); if (q === null) continue; if (q < 0) { toast('كمية غير صحيحة: ' + n); return; } items.push({ item: n, qty: q }); }
     if (!items.length) { toast('لم تُكتب أي كمية'); return; }
+    if (allZero && !confirm('سيُسجَّل أن السيارة فارغة من كل الأصناف. متأكد؟')) return;
     savedCount = true; S.hideFooter();
-    const day = Fmt.today();
-    await Store.add('count', 'count-' + day + '-' + Date.now(), day, 'جرد ' + items.length + ' صنف', 0, { day, items });
-    Sync.run(false);
-    toast('حُفظ الجرد ✓'); Nav.finish();
+    const day = morning ? Fmt.daysBack(Fmt.today(), 1) : Fmt.today();
+    const title = (morning ? 'جرد الصباح' : 'جرد المساء') + (allZero ? ' — الكل صفر' : ' — ' + items.length + ' صنف');
+    await Store.add('count', 'count-' + day + '-' + Date.now(), day, title, 0, { day, items });
+    StockNow.counted(day);
+    Sync.run(true);
+    toast('حُفظ ' + title); Nav.finish();
   }
   draw();
   refetch(false);
