@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.8',
+  VERSION: '3.9',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -608,6 +608,19 @@ class Summary {
       else if (o.kind === 'deposit') u -= num(o.payload.amount);
     }
     return u;
+  }
+  /** The same money, told apart: cash in hand and cheques in hand. */
+  get undSplit() {
+    const bk = this.lastData && this.lastData.bank ? this.lastData.bank : null;
+    let cash = bk ? (bk.undeposited_cash === undefined ? num(bk.undeposited) : num(bk.undeposited_cash)) : 0, chq = bk ? num(bk.undeposited_cheques) : 0;
+    const mm = Master.load(); const exFromCash = mm ? mm.allowed('خصم المصاريف النقدية من النقد قبل الإيداع', false) : false;
+    for (const o of Store.pending()) {
+      if (o.kind === 'invoice') cash += num(o.payload.paid);
+      else if (o.kind === 'collection') { const m = str(o.payload, 'method'); if (m.startsWith('شيك')) chq += num(o.payload.amount); else if (!m.startsWith('تحويل')) cash += num(o.payload.amount); }
+      else if (o.kind === 'expense') { if (exFromCash && str(o.payload, 'method') === 'نقدي') cash -= num(o.payload.amount); }
+      else if (o.kind === 'deposit') { if (str(o.payload, 'kind') === 'cheque') chq -= num(o.payload.amount); else cash -= num(o.payload.amount); }
+    }
+    return { cash, chq };
   }
   /** What still needs a picture: from the database's list and from unsent documents. */
   missing() {
@@ -1471,7 +1484,7 @@ const Reminder = {
   message() {
     const s = new Summary(Fmt.today()); const parts = [];
     const miss = s.missing().length; if (miss > 0) parts.push('📷 ' + miss + ' بلا صورة (مشتريات/مصاريف/إيداع)');
-    const und = s.undeposited; if (und > 0.5) parts.push('🏦 غير مودع ' + Fmt.money(und) + ' د.ا');
+    const und = s.undeposited, us0 = s.undSplit; if (und > 0.5) parts.push('🏦 غير مودع: نقد ' + Fmt.money(us0.cash) + ' · شيكات ' + Fmt.money(us0.chq) + ' د.ا');
     const unsent = Store.unsentCount(); if (unsent > 0) parts.push('📤 ' + unsent + ' لم يُرسل');
     return parts.length ? parts.join(' · ') : null;
   },
@@ -1626,7 +1639,8 @@ Screens.home = function () {
     content.append(ui.grid([
       kpi('مبيعات اليوم (' + s.salesCount + ' فاتورة)', Fmt.money(s.salesTotal)),
       kpi('تحصيل اليوم', Fmt.money(s.collectedTotal)),
-      kpi('غير مودع في البنك', Fmt.money(und), und > 0.5 ? C.bad : C.ok),
+      kpi('غير مودع: نقد', Fmt.money(s.undSplit.cash), s.undSplit.cash > 0.5 ? C.bad : C.ok),
+      kpi('غير مودع: شيكات', Fmt.money(s.undSplit.chq), s.undSplit.chq > 0.5 ? C.bad : C.ok),
       kpi('رصيد عملائي', Fmt.money(mm.customers.reduce((a, c) => a + c.totalDue, 0)))
     ]));
     { const now = StockNow.now(false); let sum = 0; for (const q of now.values()) sum += q;
@@ -1669,8 +1683,9 @@ Screens.home = function () {
   function bankTab(s) {
     const und = s.undeposited;
     const c = ui.card(und > 0.5 ? C.badSoft : C.okSoft, 'transparent');
-    c.append(ui.text('غير مودع في البنك (نقد + شيكات)', 13, false, C.muted));
-    const t = ui.text(Fmt.money(und) + ' د.ا', 26, true, und > 0.5 ? C.bad : C.ok); t.dir = 'ltr'; c.append(t);
+    c.append(ui.text('غير مودع في البنك', 13, false, C.muted));
+    c.append(ui.row('نقد', Fmt.money(s.undSplit.cash) + ' د.ا', true)); c.append(ui.row('شيكات', Fmt.money(s.undSplit.chq) + ' د.ا', true));
+    const t = ui.text('المجموع ' + Fmt.money(und) + ' د.ا', 14, false, und > 0.5 ? C.bad : C.ok); c.append(t);
     c.append(ui.text('التسديدات النقدية والشيكات تُودع في البنك مع صورة الإيصال. ما لا يُودع يُدوَّر كعجز.', 12.5, false, C.muted));
     content.append(c);
     content.append(ui.grid([
@@ -2298,7 +2313,8 @@ Screens.money = function (mode) {
   const s = new Summary(Fmt.today());
   const top = ui.card(C.purpleSoft, 'transparent');
   top.append(ui.text('غير مودع حتى الآن', 13, false, C.muted));
-  const ut = ui.text(Fmt.money(s.undeposited) + ' د.ا', 24, true, C.purple); ut.dir = 'ltr'; top.append(ut);
+  top.append(ui.row('نقد', Fmt.money(s.undSplit.cash) + ' د.ا', true)); top.append(ui.row('شيكات', Fmt.money(s.undSplit.chq) + ' د.ا', true));
+  const ut = ui.text('المجموع ' + Fmt.money(s.undeposited) + ' د.ا', 14, false, C.purple); top.append(ut);
   b.append(top);
   let cheques = false;
   const cashBox = ui.vbox(), chqBox = ui.vbox();
@@ -2531,7 +2547,8 @@ Screens.bank = function () {
     const und = s.undeposited;
     const top = ui.card(und > 0.5 ? C.badSoft : C.okSoft, 'transparent');
     top.append(ui.text('غير مودع في البنك الآن', 13, false, C.muted));
-    const t = ui.text(Fmt.money(und) + ' د.ا', 28, true, und > 0.5 ? C.bad : C.ok); t.dir = 'ltr'; t.id = 'bank-und'; top.append(t);
+    top.append(ui.row('نقد', Fmt.money(s.undSplit.cash) + ' د.ا', true)); top.append(ui.row('شيكات', Fmt.money(s.undSplit.chq) + ' د.ا', true));
+    const t = ui.text('المجموع ' + Fmt.money(und) + ' د.ا', 14, false, und > 0.5 ? C.bad : C.ok); t.id = 'bank-und'; top.append(t);
     if (Store.pending().length) top.append(ui.text('يشمل ما لم يُرسل بعد من هذا الهاتف', 12, false, C.muted));
     body.append(top);
     if (bk) {
