@@ -153,7 +153,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.9',
+  VERSION: '3.10',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1645,9 +1645,14 @@ Screens.home = function () {
     ]));
     { const now = StockNow.now(false); let sum = 0; for (const q of now.values()) sum += q;
       const sc = ui.card(); sc.classList.add('click'); sc.id = 'home-stock'; sc.onclick = () => go('/stock');
-      sc.append(ui.row('المخزون في السيارة الآن', Fmt.kg(sum) + ' كغم', true, C.primary, 16));
-      if (!now.size) sc.append(ui.text('لا مخزون — أو لم تصل أرقام اليوم بعد', 13, false, C.muted));
-      for (const [n, q] of now) sc.append(ui.row(n, Fmt.kg(q), false, q < 0 ? C.bad : C.text, 14));
+      const df = StockNow.diffs(); let sh = 0, ex = 0; for (const x of df.values()) { if (x > 0) sh += x; else ex -= x; }
+      sc.append(ui.text('المخزون في السيارة الآن', 16, true, C.primary));
+      if (!now.size && !df.size) sc.append(ui.text('لا مخزون — أو لم تصل أرقام اليوم بعد', 13, false, C.muted));
+      for (const n of new Set([...now.keys(), ...df.keys()])) { const q = now.get(n) || 0, x = df.get(n);
+        sc.append(ui.row(n, Fmt.kg(q) + (x === undefined ? '' : '  ·  ' + StockNow.diffTag(x)), false, q < 0 || x > 0 ? C.bad : x < 0 ? C.warn : C.text, 14)); }
+      if (now.size || df.size) { sc.append(ui.divider()); sc.append(ui.row('المجموع', Fmt.kg(sum) + ' كغم', true, C.primary, 15));
+        if (sh > 0.05) sc.append(ui.row('مجموع النقص', Fmt.kg(sh) + ' كغم', true, C.bad, 14));
+        if (ex > 0.05) sc.append(ui.row('مجموع الزيادة', Fmt.kg(ex) + ' كغم', true, C.warn, 14)); }
       content.append(sc); }
     content.append(ui.section('ابدأ'));
     content.append(ui.grid([
@@ -2588,6 +2593,11 @@ const StockNow = {
     for (const o of Store.pending()) if (o.kind === 'invoice' && o.day === Fmt.today()) for (const l of (o.payload.lines || [])) out.set(l.item, (out.get(l.item) || 0) - num(l.qty));
     for (const [k, v] of [...out]) if (Math.abs(v) < 0.0005) out.delete(k);
     return out; },
+  /** item → what the van's last count found: + نقص, − زيادة (only items that were in that count) */
+  diffs() { const d = DayData.load(Fmt.today()), out = new Map(); if (!d) return out; const last = d.j.count_last;
+    for (const r of d.arr('stock')) if (r.last_diff != null && r.last_count && r.last_count === last && Math.abs(num(r.last_diff)) >= 0.05) out.set(str(r, 'item'), num(r.last_diff));
+    return out; },
+  diffTag(x) { return x === undefined ? '' : (x > 0 ? 'نقص ' : 'زيادة ') + Fmt.kg(Math.abs(x)); },
   waiting(day) { return Store.pending().some(o => o.kind === 'count' && o.payload && o.payload.day === day); },
   /** last night's count is missing: the office says so and none waits on this phone; no figures for today = never asked */
   countDue(mm) { if (!mm || !mm.allowed(StockNow.MAY, false)) return false; const d = DayData.load(Fmt.today()); if (!d) return false;
@@ -2671,10 +2681,15 @@ Screens.stock = function (mode) {
     if (allZero) { const names = new Set(typed.keys()); mm.items.forEach(i => names.add(i.name)); for (const n of names) items.push({ item: n, qty: 0 }); }
     else for (const [n, v] of typed) { const q = Fmt.parse(v); if (q === null) continue; if (q < 0) { toast('كمية غير صحيحة: ' + n); return; } items.push({ item: n, qty: q }); }
     if (!items.length) { toast('لم تُكتب أي كمية'); return; }
+    // the count is what is in the van: an item that was not added is not there, so it is saved as zero
+    if (!allZero) { const have = new Set(items.map(i => i.item)), rest = mm.items.filter(i => !have.has(i.name));
+      const withStock = new Set(StockNow.rows().filter(r => Math.abs(num(r.book)) >= 0.05).map(r => str(r, 'item'))), n = rest.filter(i => withStock.has(i.name)).length;
+      if (n && !confirm('الأصناف التي لم تُضفها تُسجَّل صفراً — منها ' + n + ' صنف عليه رصيد الآن. متابعة؟')) return;
+      for (const i of rest) items.push({ item: i.name, qty: 0 }); }
     if (allZero && !confirm('سيُسجَّل أن السيارة فارغة من كل الأصناف. متأكد؟')) return;
     savedCount = true; S.hideFooter();
     const day = morning ? Fmt.daysBack(Fmt.today(), 1) : Fmt.today();
-    const title = (morning ? 'جرد الصباح' : 'جرد المساء') + (allZero ? ' — الكل صفر' : ' — ' + items.length + ' صنف');
+    const title = (morning ? 'جرد الصباح' : 'جرد المساء') + (allZero ? ' — الكل صفر' : ' — ' + items.filter(i => i.qty > 0).length + ' صنف');
     await Store.add('count', 'count-' + day + '-' + Date.now(), day, title, 0, { day, items });
     StockNow.counted(day);
     Sync.run(true);
