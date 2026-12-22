@@ -160,7 +160,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.12',
+  VERSION: '3.13',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2646,7 +2646,7 @@ Screens.stock = function (mode) {
       const [sb, se] = ui.field('بحث باسم الصنف أو الشركة', query); se.id = 'count-q'; se.oninput = () => { query = se.value; drawList(); }; body.append(sb);
       const add = ui.button('+ إضافة صنف للجرد', 1, addItem); add.id = 'count-add'; body.append(add);
     } else {
-      body.append(ui.segments(['المخزون الفعلي', 'المخزون الدفتري'], side, i => { side = i; drawList(); }));
+      body.append(ui.segments(['الفعلي', 'الدفتري', 'يوماً بيوم'], side, i => { side = i; drawList(); }));
       const sh = ui.button('مشاركة تقرير الكميات (واتساب)', 1, share); sh.id = 'stock-share'; body.append(sh);
     }
     body.append(list); drawList();
@@ -2657,7 +2657,35 @@ Screens.stock = function (mode) {
     const its = mm.items.filter(i => !typed.has(i.name)); if (!its.length) { toast('كل الأصناف في القائمة'); return; }
     choose('أضف صنفاً للجرد', its.map(it => it.name + '  ·  ' + it.company), i => { typed.set(its[i].name, ''); drawList(); }, null, itemGroups(mm, its, pickSt));
   }
+  // ---- looking back: one day's stock sheet, the same columns the office sees
+  let hday = Fmt.today(); const hcache = new Map();
+  const hx = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  function drawDays() {
+    list.innerHTML = '';
+    const nav = ui.hbox(); nav.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:10px';
+    const mk = (t, fn, off) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.disabled = !!off; b.style.cssText = 'flex:none;min-height:46px;padding:0 14px;border-radius:12px;border:1px solid ' + C.line + ';background:#fff;font:inherit;font-weight:600;color:' + C.text + (off ? ';opacity:.4' : ''); b.onclick = fn; return b; };
+    const lab = ui.text(Fmt.pretty(hday), 16, true, C.primary, true); lab.style.flex = '1'; lab.id = 'hday';
+    const limit = Fmt.daysBack(Fmt.today(), 92);
+    nav.append(mk('→ السابق', () => { hday = Fmt.daysBack(hday, 1); drawDays(); }, hday <= limit), lab, mk('التالي ←', () => { hday = Fmt.daysBack(hday, -1); drawDays(); }, hday >= Fmt.today()));
+    list.append(nav);
+    const box = ui.card(); box.id = 'hbox'; list.append(box);
+    const paint = d => { const rows = (d && d.stock || []).filter(r => ['opening', 'purchases', 'transfer_in', 'transfer_out', 'sold', 'book'].some(k => Math.abs(num(r[k])) > 0.0005) || r.counted != null);
+      if (!rows.length) { box.innerHTML = ''; box.append(ui.text('لا حركة ولا مخزون في هذا اليوم', 15, false, C.muted, true)); return; }
+      const f = v => Math.abs(num(v)) < 0.0005 ? '<span style="opacity:.35">0</span>' : hx(Fmt.kg(num(v))), T = k => rows.reduce((a, r) => a + num(r[k]), 0);
+      const df = r => { if (r.counted == null || r.diff == null || Math.abs(num(r.diff)) < 0.05) return ''; if (num(r.counted) + num(r.diff) < -0.05) return '<span style="color:' + C.muted + '">تصحيح</span>'; return num(r.diff) > 0 ? '<b style="color:' + C.bad + '">−' + hx(Fmt.kg(num(r.diff))) + '</b>' : '<b style="color:' + C.warn + '">+' + hx(Fmt.kg(-num(r.diff))) + '</b>'; };
+      const c = 'padding:8px 3px;border-bottom:1px solid ' + C.line + ';white-space:nowrap;text-align:center', h = c + ';font-size:12.5px;color:' + C.muted + ';font-weight:600;position:sticky;top:0;background:#fff';
+      box.innerHTML = '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -6px"><table style="border-collapse:collapse;width:100%;font-size:13px;direction:rtl"><thead><tr>' +
+        ['الصنف', 'أول', 'شراء', 'تحويل', 'بيع', 'آخر', 'جرد', 'فرق'].map((t, i) => '<th style="' + h + (i ? '' : ';text-align:right') + '">' + t + '</th>').join('') + '</tr></thead><tbody>' +
+        rows.map(r => '<tr><td style="' + c + ';text-align:right;font-weight:600;white-space:normal;min-width:74px">' + hx(str(r, 'item')) + '</td><td style="' + c + '">' + f(r.opening) + '</td><td style="' + c + '">' + f(r.purchases) + '</td><td style="' + c + '">' + f(num(r.transfer_in) - num(r.transfer_out)) + '</td><td style="' + c + '">' + f(r.sold) + '</td><td style="' + c + ';font-weight:700' + (num(r.book) < -0.0005 ? ';color:' + C.bad : '') + '">' + f(r.book) + '</td><td style="' + c + '">' + (r.counted == null ? '' : hx(Fmt.kg(num(r.counted)))) + '</td><td style="' + c + '">' + df(r) + '</td></tr>').join('') +
+        '<tr style="font-weight:700;background:' + C.primarySoft + '"><td style="' + c + ';text-align:right">المجموع</td><td style="' + c + '">' + f(T('opening')) + '</td><td style="' + c + '">' + f(T('purchases')) + '</td><td style="' + c + '">' + f(T('transfer_in') - T('transfer_out')) + '</td><td style="' + c + '">' + f(T('sold')) + '</td><td style="' + c + '">' + f(T('book')) + '</td><td style="' + c + '">' + (rows.some(r => r.counted != null) ? hx(Fmt.kg(rows.reduce((a, r) => a + (r.counted == null ? 0 : num(r.counted)), 0))) : '') + '</td><td style="' + c + '"></td></tr></tbody></table></div>';
+      box.append(ui.text('آخر اليوم = أول اليوم + المشتريات + التحويلات − المبيعات. الفرق: − نقص وجده الجرد، + زيادة.', 12, false, C.muted)); };
+    const day = hday, hit = hcache.get(day);
+    if (hit) paint(hit); else box.append(ui.text('جارٍ التحميل…', 14, false, C.muted, true));
+    if (!hit || day === Fmt.today()) Api.obj('app_day', { p_token: Prefs.token, p_day: day }, 60000).then(d => { hcache.set(day, d); if (S.live() && side === 2 && hday === day) paint(d); },
+      e => { if (S.live() && side === 2 && hday === day && !hit) { box.innerHTML = ''; box.append(ui.text(errText(e), 14, false, C.bad, true)); } });
+  }
   function drawList() {
+    if (!counting && side === 2) return drawDays();
     list.innerHTML = ''; const now = StockNow.now(!counting && side === 1);
     if (!counting) {
       if (!now.size) { list.append(ui.text('لا مخزون في السيارة الآن', 15, false, C.muted, true)); return; }
