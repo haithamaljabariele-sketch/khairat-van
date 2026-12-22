@@ -132,6 +132,13 @@ button,input,select,textarea{font-family:inherit}
 .chooser:active,.seg:not(.off):active{background:var(--primarySoft)}
 button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 4px var(--sun)}
 .bar button:focus-visible{outline-color:var(--sun);box-shadow:none}
+/* feel: a pressed button sinks and springs back; pull down at the top to refresh */
+.kx-ptr{position:fixed;top:-36px;left:50%;transform:translate(-50%,0);z-index:95;background:#1b2f5e;color:#fff;border-radius:99px;padding:7px 16px;font-size:.86rem;font-weight:600;box-shadow:0 6px 18px rgba(8,16,40,.3);pointer-events:none;white-space:nowrap}
+.kx-ptr.go{background:#17733a}
+@media (prefers-reduced-motion:no-preference){
+  button{transition:transform .22s cubic-bezier(.34,1.56,.64,1)}
+  button:not(:disabled):active{transform:scale(.96);transition-duration:.06s}
+}
 </style>
 </head>
 <body>
@@ -153,7 +160,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.11',
+  VERSION: '3.12',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2990,6 +2997,18 @@ Screens.settings = function () {
     n.querySelectorAll && n.querySelectorAll('[placeholder]').forEach(i => { if (RE.test(i.placeholder)) i.placeholder = i.placeholder.replace(REG, '').trim(); }); };
   new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') fixText(m.target); else m.addedNodes.forEach(fix); } }).observe(document.documentElement, {childList: true, subtree: true, characterData: true});
   fix(document.body);
+})();
+
+/* pull down at the top of the main screen to refresh: the finger moves fully, the hint follows a third of the way */
+(function(){ let y0 = null, d = 0, tip = null;
+  const can = () => !document.querySelector('.dlg, .ov, .overlay') && !!([...document.querySelectorAll('button')].some(x => /مزامنة/.test(x.textContent)));
+  const atTop = t => { for (let e = t; e && e !== document.documentElement; e = e.parentElement) if (e.scrollTop > 0) return false; return true; };
+  document.addEventListener('touchstart', e => { y0 = e.touches.length === 1 && can() && atTop(e.target) ? e.touches[0].clientY : null; d = 0; }, {passive: true});
+  document.addEventListener('touchmove', e => { if (y0 === null) return; d = e.touches[0].clientY - y0; if (d <= 10) { if (tip) { tip.remove(); tip = null; } return; }
+    if (!tip) { tip = document.createElement('div'); tip.className = 'kx-ptr'; document.body.append(tip); }
+    tip.style.transform = 'translate(-50%, ' + Math.min(96, d * .35 + 36) + 'px)'; tip.textContent = d > 170 ? 'اترك للتحديث' : 'اسحب للتحديث'; tip.classList.toggle('go', d > 170); }, {passive: true});
+  const end = () => { const t = tip, go = d > 170; tip = null; y0 = null; if (!t) return; if (!go) return t.remove(); t.textContent = 'جارٍ التحديث…'; let r; try { r = (() => { const b = [...document.querySelectorAll('button')].find(x => /مزامنة/.test(x.textContent) && !x.disabled); if (b) b.click(); })(); } catch (x) {} Promise.resolve(r).catch(() => {}).then(() => setTimeout(() => t.remove(), 500)); };
+  document.addEventListener('touchend', end); document.addEventListener('touchcancel', end);
 })();
 </script>
 </body>
