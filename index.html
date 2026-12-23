@@ -160,7 +160,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.13',
+  VERSION: '3.14',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -2601,6 +2601,19 @@ const StockNow = {
     for (const r of d.arr('stock')) if (r.last_diff != null && r.last_count && r.last_count === last && Math.abs(num(r.last_diff)) >= 0.05) out.set(str(r, 'item'), num(r.last_diff));
     return out; },
   diffTag(x) { return x === undefined ? '' : (x > 0 ? 'نقص ' : 'زيادة ') + Fmt.kg(Math.abs(x)); },
+  /** after a count is sent: what it found against the book, item by item */
+  async showResult(day) {
+    if (StockNow.waiting(day)) { toast('سيظهر فرق الجرد بعد المزامنة'); return; }
+    let d; try { d = await Api.obj('app_day', { p_token: Prefs.token, p_day: day }, 60000); } catch (e) { return; }
+    const rows = (d.stock || []).filter(r => r.counted != null && r.diff != null && Math.abs(num(r.diff)) >= 0.05 && num(r.counted) + num(r.diff) >= -0.05);
+    const box = ui.vbox(); let sh = 0, ex = 0;
+    if (!rows.length) box.append(ui.text('الجرد مطابق للدفتر — لا نقص ولا زيادة ✓', 15, true, C.ok, true));
+    for (const r of rows) { const x = num(r.diff); if (x > 0) sh += x; else ex -= x;
+      box.append(ui.row(str(r, 'item'), (x > 0 ? 'نقص ' : 'زيادة ') + Fmt.kg(Math.abs(x)), true, x > 0 ? C.bad : C.warn, 15));
+      box.append(ui.text('في الدفتر ' + Fmt.kg(num(r.counted) + x) + ' · وُجد ' + Fmt.kg(num(r.counted)), 12.5, false, C.muted)); }
+    if (rows.length) { box.append(ui.divider()); if (sh > 0.05) box.append(ui.row('مجموع النقص', Fmt.kg(sh) + ' كغم', true, C.bad, 15)); if (ex > 0.05) box.append(ui.row('مجموع الزيادة', Fmt.kg(ex) + ' كغم', true, C.warn, 15)); }
+    Dlg.show({ title: 'نتيجة جرد ' + Fmt.pretty(day), content: box, buttons: [{ label: 'إغلاق', role: 'pos' }] });
+  },
   waiting(day) { return Store.pending().some(o => o.kind === 'count' && o.payload && o.payload.day === day); },
   /** last night's count is missing: the office says so and none waits on this phone; no figures for today = never asked */
   countDue(mm) { if (!mm || !mm.allowed(StockNow.MAY, false)) return false; const d = DayData.load(Fmt.today()); if (!d) return false;
@@ -2620,9 +2633,16 @@ Screens.stock = function (mode) {
   const counting = mode === 'count';
   const mm = Master.load();
   const S = screen(counting ? 'الجرد الفعلي' : 'مخزون السيارة');
+  const go = r => Nav.go(r);
   if (counting && !(mm && mm.allowed(StockNow.MAY, false))) { toastLong('إدخال الجرد غير مسموح لهذه السيارة'); Nav.finish(); return; }
-  let side = 0, morning = counting && StockNow.countDue(mm), allZero = false, query = ''; const typed = new Map(), pickSt = { company: null };
-  const seed = () => { for (const n of StockNow.now(false).keys()) if (!typed.has(n)) typed.set(n, ''); };
+  let side = 0, morning = counting && StockNow.countDue(mm), allZero = false, query = '', comp = ''; const typed = new Map(), pickSt = { company: null };
+  // a count for an earlier day, asked for from «يوماً بيوم»: the day is handed over once, then kept by this screen
+  const target = counting && StockNow.target && Date.now() - StockNow.target.at < 4000 && StockNow.target.day < Fmt.today() ? StockNow.target.day : null; StockNow.target = null;
+  let tBook = null;
+  if (target) { morning = false; Api.obj('app_day', { p_token: Prefs.token, p_day: target }, 60000).then(d => { tBook = new Map();
+      for (const r of (d.stock || [])) { const n = str(r, 'item'); tBook.set(n, num(r.counted != null ? num(r.counted) + num(r.diff) : r.book)); if (!typed.get(n) && (r.counted != null || Math.abs(num(r.book)) > 0.0005)) typed.set(n, r.counted != null ? String(num(r.counted)) : ''); }
+      if (S.live()) drawList(); }, e => toast(errText(e))); }
+  const seed = () => { if (target) return; for (const n of StockNow.now(false).keys()) if (!typed.has(n)) typed.set(n, ''); };
   if (counting) seed();
   const list = ui.vbox();
   const refetch = async (always) => {
@@ -2638,12 +2658,19 @@ Screens.stock = function (mode) {
     if (pendingSales > 0) body.append(ui.banner(pendingSales + ' فاتورة لم تُرسل بعد — خُصمت من الأرقام هنا', C.warn, C.warnSoft));
     if (counting) {
       if (StockNow.countDue(mm)) body.append(ui.banner('جرد الأمس لم يُدخل — أدخله الآن «صباحاً» قبل أي بيع', C.bad, C.badSoft));
-      const seg = ui.segments(['مساءً — بعد حركة اليوم', 'صباحاً — قبل البيع'], morning ? 1 : 0, i => { morning = i === 1; }); seg.id = 'count-when'; body.append(seg);
+      if (target) body.append(ui.banner('جرد نهاية يوم ' + Fmt.pretty(target) + ' — اكتب ما كان في السيارة آخر ذلك اليوم', C.primary, C.primarySoft));
+      else { const seg = ui.segments(['مساءً — بعد حركة اليوم', 'صباحاً — قبل البيع'], morning ? 1 : 0, i => { morning = i === 1; }); seg.id = 'count-when'; body.append(seg); }
       const lab = document.createElement('label'); lab.style.cssText = 'display:flex;gap:10px;align-items:center;min-height:44px;margin-bottom:8px;font-size:15px';
       const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'count-zero'; cb.style.cssText = 'width:24px;height:24px;flex:none';
       cb.onchange = () => { allZero = cb.checked; list.style.display = allZero ? 'none' : ''; };
       lab.append(cb, document.createTextNode('لا يوجد أي مخزون في السيارة — الكل صفر')); body.append(lab);
       const [sb, se] = ui.field('بحث باسم الصنف أو الشركة', query); se.id = 'count-q'; se.oninput = () => { query = se.value; drawList(); }; body.append(sb);
+      { const comps = [...new Set(mm.items.map(i => i.company).filter(Boolean))], chips = document.createElement('div'); chips.id = 'count-comp';
+        chips.style.cssText = 'display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:2px 0 10px';
+        const paintChips = () => { chips.innerHTML = ''; for (const [k, t] of [['', 'أصناف السيارة'], ...comps.map(c => [c, c])]) { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.dataset.comp = k;
+            b.style.cssText = 'flex:none;min-height:42px;padding:0 16px;border-radius:999px;font:inherit;font-weight:600;border:1px solid ' + (comp === k ? C.primary : C.line) + ';background:' + (comp === k ? C.primary : '#fff') + ';color:' + (comp === k ? '#fff' : C.text);
+            b.onclick = () => { comp = k; paintChips(); drawList(); }; chips.append(b); } };
+        paintChips(); body.append(chips); }
       const add = ui.button('+ إضافة صنف للجرد', 1, addItem); add.id = 'count-add'; body.append(add);
     } else {
       body.append(ui.segments(['الفعلي', 'الدفتري', 'يوماً بيوم'], side, i => { side = i; drawList(); }));
@@ -2679,6 +2706,7 @@ Screens.stock = function (mode) {
         rows.map(r => '<tr><td style="' + c + ';text-align:right;font-weight:600;white-space:normal;min-width:74px">' + hx(str(r, 'item')) + '</td><td style="' + c + '">' + f(r.opening) + '</td><td style="' + c + '">' + f(r.purchases) + '</td><td style="' + c + '">' + f(num(r.transfer_in) - num(r.transfer_out)) + '</td><td style="' + c + '">' + f(r.sold) + '</td><td style="' + c + ';font-weight:700' + (num(r.book) < -0.0005 ? ';color:' + C.bad : '') + '">' + f(r.book) + '</td><td style="' + c + '">' + (r.counted == null ? '' : hx(Fmt.kg(num(r.counted)))) + '</td><td style="' + c + '">' + df(r) + '</td></tr>').join('') +
         '<tr style="font-weight:700;background:' + C.primarySoft + '"><td style="' + c + ';text-align:right">المجموع</td><td style="' + c + '">' + f(T('opening')) + '</td><td style="' + c + '">' + f(T('purchases')) + '</td><td style="' + c + '">' + f(T('transfer_in') - T('transfer_out')) + '</td><td style="' + c + '">' + f(T('sold')) + '</td><td style="' + c + '">' + f(T('book')) + '</td><td style="' + c + '">' + (rows.some(r => r.counted != null) ? hx(Fmt.kg(rows.reduce((a, r) => a + (r.counted == null ? 0 : num(r.counted)), 0))) : '') + '</td><td style="' + c + '"></td></tr></tbody></table></div>';
       box.append(ui.text('آخر اليوم = أول اليوم + المشتريات + التحويلات − المبيعات. الفرق: − نقص وجده الجرد، + زيادة.', 12, false, C.muted)); };
+    if (mm && mm.allowed(StockNow.MAY, false)) { const cb = ui.button(hday === Fmt.today() ? 'إدخال جرد اليوم' : 'إدخال / تعديل جرد هذا اليوم', 1, () => { StockNow.target = hday === Fmt.today() ? null : { day: hday, at: Date.now() }; go('/stock/count'); }); cb.id = 'hcount'; cb.style.marginTop = '10px'; list.append(cb); }
     const day = hday, hit = hcache.get(day);
     if (hit) paint(hit); else box.append(ui.text('جارٍ التحميل…', 14, false, C.muted, true));
     if (!hit || day === Fmt.today()) Api.obj('app_day', { p_token: Prefs.token, p_day: day }, 60000).then(d => { hcache.set(day, d); if (S.live() && side === 2 && hday === day) paint(d); },
@@ -2694,11 +2722,12 @@ Screens.stock = function (mode) {
       for (const [n, q] of now) { box.append(ui.row(n, Fmt.kg(q) + ' كغم', true, q < 0 ? C.bad : C.text)); sum += q; }
       box.append(ui.row('المجموع', Fmt.kg(sum) + ' كغم', true, C.primary, 16)); list.append(box); return;
     }
-    const q = nameKey(query), names = [...typed.keys()].filter(n => { if (!q) return true; const it = mm.item(n); return nameKey(n).includes(q) || nameKey(it ? it.company : '').includes(q); });
+    const q = nameKey(query), pool = q ? [...new Set([...typed.keys(), ...mm.items.map(i => i.name)])] : comp ? mm.items.filter(i => i.company === comp).map(i => i.name) : [...typed.keys()];
+    const names = pool.filter(n => { if (!q) return true; const it = mm.item(n); return nameKey(n).includes(q) || nameKey(it ? it.company : '').includes(q); });
     if (!names.length) { list.append(ui.text(typed.size ? 'لا صنف بهذا الاسم في القائمة — أضفه بالزر' : 'اضغط «إضافة صنف» لكل صنف تعدّه', 14, false, C.muted, true)); return; }
     for (const n of names) {
       const row = ui.hbox(); row.classList.add('card'); row.style.cssText += ';padding:6px 10px;margin-bottom:6px;gap:8px;align-items:center';
-      const left = ui.vbox(); left.append(ui.text(n, 15, true), ui.text('في الدفتر ' + Fmt.kg(now.get(n) || 0), 12, false, C.muted)); row.append(grow(left));
+      const left = ui.vbox(); left.append(ui.text(n, 15, true), ui.text('في الدفتر ' + Fmt.kg((target ? (tBook && tBook.get(n)) : now.get(n)) || 0), 12, false, C.muted)); row.append(grow(left));
       const e = document.createElement('input'); e.type = 'text'; e.inputMode = 'decimal'; e.className = 'fld'; e.placeholder = 'كغم'; e.value = typed.get(n) || ''; e.dataset.item = n; e.setAttribute('aria-label', 'الموجود فعلاً من ' + n);
       e.style.cssText = 'width:110px;flex:none;text-align:center;direction:ltr'; e.oninput = () => typed.set(n, e.value); row.append(e); list.append(row);
     }
@@ -2714,17 +2743,17 @@ Screens.stock = function (mode) {
     if (!items.length) { toast('لم تُكتب أي كمية'); return; }
     // the count is what is in the van: an item that was not added is not there, so it is saved as zero
     if (!allZero) { const have = new Set(items.map(i => i.item)), rest = mm.items.filter(i => !have.has(i.name));
-      const withStock = new Set(StockNow.rows().filter(r => Math.abs(num(r.book)) >= 0.05).map(r => str(r, 'item'))), n = rest.filter(i => withStock.has(i.name)).length;
+      const withStock = target ? new Set([...(tBook || new Map())].filter(x => Math.abs(x[1]) >= 0.05).map(x => x[0])) : new Set(StockNow.rows().filter(r => Math.abs(num(r.book)) >= 0.05).map(r => str(r, 'item'))), n = rest.filter(i => withStock.has(i.name)).length;
       if (n && !confirm('الأصناف التي لم تُضفها تُسجَّل صفراً — منها ' + n + ' صنف عليه رصيد الآن. متابعة؟')) return;
       for (const i of rest) items.push({ item: i.name, qty: 0 }); }
     if (allZero && !confirm('سيُسجَّل أن السيارة فارغة من كل الأصناف. متأكد؟')) return;
     savedCount = true; S.hideFooter();
-    const day = morning ? Fmt.daysBack(Fmt.today(), 1) : Fmt.today();
-    const title = (morning ? 'جرد الصباح' : 'جرد المساء') + (allZero ? ' — الكل صفر' : ' — ' + items.filter(i => i.qty > 0).length + ' صنف');
+    const day = target || (morning ? Fmt.daysBack(Fmt.today(), 1) : Fmt.today());
+    const title = (target ? 'جرد يوم ' + Fmt.pretty(target) : morning ? 'جرد الصباح' : 'جرد المساء') + (allZero ? ' — الكل صفر' : ' — ' + items.filter(i => i.qty > 0).length + ' صنف');
     await Store.add('count', 'count-' + day + '-' + Date.now(), day, title, 0, { day, items });
     StockNow.counted(day);
-    Sync.run(true);
     toast('حُفظ ' + title); Nav.finish();
+    Promise.resolve(Sync.run(true)).then(() => StockNow.showResult(day)).catch(() => {});
   }
   draw();
   refetch(false);
