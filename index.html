@@ -160,7 +160,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.15',
+  VERSION: '3.16',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -575,6 +575,9 @@ class Summary {
         // the database's copy knows whether it was deleted
         const d = l.find(x => x.id === id);
         if (d && j.deleted === true) d.deleted = true;
+        // once sent, the office's copy is the true one: a correction made there shows here too
+        if (d && d.status === Store.SENT && !edits.has(id)) { const am = num(kind === 'invoice' || kind === 'purchase' ? j.total : j.amount);
+          if (Math.abs(am - d.amount) > 0.011) Object.assign(d, { amount: am, edited: true, json: Object.assign({}, d.json, j) }); }
         continue;
       }
       if (kind === 'invoice') l.push(withEdit(Doc(id, kind, str(j, 'number') + ' · ' + str(j, 'customer_name'), str(j, 'receipt_type'), num(j.total), false, 1, null, j, j.deleted === true || deletedLocal.has(id))));
@@ -596,13 +599,13 @@ class Summary {
     }
   }
   has(kind, doc) { return doc.json.has_photo === true || Store.hasPhoto(kind, doc.id); }
-  get salesTotal() { return this.docs('invoice').filter(d => !d.deleted).reduce((s, d) => s + d.amount, 0); }
-  get salesCount() { return this.docs('invoice').filter(d => !d.deleted).length; }
+  get salesTotal() { return this.docs('invoice').filter(d => !d.deleted && d.status !== Store.FAILED).reduce((s, d) => s + d.amount, 0); }
+  get salesCount() { return this.docs('invoice').filter(d => !d.deleted && d.status !== Store.FAILED).length; }
   get collectedTotal() {
-    const col = this.docs('collection').filter(d => !d.deleted);
+    const col = this.docs('collection').filter(d => !d.deleted && d.status !== Store.FAILED);
     // a sale's payment becomes a collection in the database; until then count it from the sale itself
     const inDb = new Set(col.filter(d => !d.local).map(d => str(d.json, 'invoice_number')).filter(s => s));
-    const unsentPaid = this.docs('invoice').filter(d => d.local && !d.deleted && !inDb.has(str(d.json, 'number'))).reduce((s, d) => s + num(d.json.paid), 0);
+    const unsentPaid = this.docs('invoice').filter(d => d.local && !d.deleted && d.status !== Store.FAILED && !inDb.has(str(d.json, 'number'))).reduce((s, d) => s + num(d.json.paid), 0);
     return col.reduce((s, d) => s + d.amount, 0) + unsentPaid;
   }
   /** Money outside the bank: the database figure, moved by what is not sent yet. */
@@ -2165,7 +2168,7 @@ Screens.customers = function (mode) {
         const n = d.n; if (!n) { toast('اكتب الاسم'); return; }
         try {
           await Api.obj('app_add_customer', { p_token: Prefs.token, p: { name: n, phone: d.ph, kind } });
-          await Sync.run(true);
+          await Sync.run(true, true);
         } catch (e) {
           if (e instanceof ApiError && e.sessionEnded) { Sync.sessionEnded = true; Sync.afterRun(); return; }
           if (S.live()) info('لم يُحفظ العميل', errText(e) + '\nإضافة عميل تحتاج إنترنت.'); return;
