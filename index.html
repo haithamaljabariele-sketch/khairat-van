@@ -160,7 +160,7 @@ button:focus-visible,.fld:focus-visible,[tabindex]:focus-visible{outline:2px sol
 const Config = {
   URL: 'https://vyrgrxebuugqccqhgcjf.supabase.co',
   KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ5cmdyeGVidXVncWNjcWhnY2pmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NzI1NzEsImV4cCI6MjEwNzU0ODU3MX0.eWqSC6jE0-lRiemgaCjso2_J_PjlX41jcxfk_Cyxeoc',
-  VERSION: '3.16',
+  VERSION: '3.17',
   COMPANY: 'شركة خيرات العز للدواجن والمجمدات',
   TAGLINE: 'لتجارة وتوزيع الدجاج الطازج والمجمد',
   OFFICE_PHONE: '0793056660'
@@ -1613,6 +1613,7 @@ Screens.home = function () {
     if (StockNow.countDue(mmS)) { const bn = ui.banner(StockNow.blocked(mmS) ? 'جرد الأمس لم يُدخل — لا بيع ولا شراء قبله. اضغط لإدخاله' : 'جرد الأمس لم يُدخل — اضغط لإدخاله', C.bad, C.badSoft); bn.classList.add('click'); bn.id = 'count-due'; bn.onclick = () => go('/stock/count'); content.append(bn); }
     else if (StockNow.eveningDue(mmS)) { const bn = ui.banner('حان وقت جرد المساء — اضغط لإدخاله', C.warn, C.warnSoft); bn.classList.add('click'); bn.onclick = () => go('/stock/count'); content.append(bn); }
     if (failed > 0) { const bn = ui.banner('⚠ ' + failed + ' لم يقبلها المكتب — اضغط لمعرفة السبب', C.bad, C.badSoft); bn.classList.add('click'); bn.onclick = () => go('/list/unsent'); content.append(bn); }
+    if (BrTr.pending.length) { const bn = ui.banner('🔁 ' + BrTr.pending.length + ' تحويل مع الفروع بانتظار موافقتك — اضغط للموافقة', C.blue, C.blueSoft); bn.classList.add('click'); bn.id = 'br-tr'; bn.onclick = () => go('/brtransfers'); content.append(bn); }
     const miss = s.missing().length;
     if (miss > 0) { const bn = ui.banner('📷 ' + miss + ' بلا صورة — اضغط لتصويرها', C.bad, C.badSoft); bn.classList.add('click'); bn.onclick = () => go('/list/missing'); content.append(bn); }
     const mm0 = Master.load();
@@ -1715,6 +1716,7 @@ Screens.home = function () {
       ui.tile('📦', 'مخزون السيارة', C.primary, C.primarySoft, null, () => go('/stock')),
       ui.tile('⚖', 'الجرد الفعلي', C.primary, C.primarySoft, null, () => go('/stock/count')),
       ui.tile('🔁', 'تحويل جديد', C.blue, C.blueSoft, null, () => go('/transfer')),
+      ui.tile('✅', 'تحويلات الفروع', C.blue, C.blueSoft, BrTr.pending.length ? String(BrTr.pending.length) : null, () => go('/brtransfers')),
       ui.tile('📜', 'سجل التحويلات', C.blue, C.blueSoft, null, () => go('/transfer/log')),
       ui.tile('📈', 'تقرير اليوم', C.purple, C.purpleSoft, null, () => go('/report')),
       ui.tile('⚙', 'الإعدادات والطابعة', C.muted, C.bg, null, () => go('/settings'))
@@ -1722,6 +1724,8 @@ Screens.home = function () {
   }
   render();
   Sync.run(true).then(() => render());
+  const look = () => BrTr.load().then(ch => { if (ch && S.live()) render(); }).catch(() => {});
+  look(); clearInterval(BrTr.timer); BrTr.timer = setInterval(() => { if (!S.live()) { clearInterval(BrTr.timer); return; } if (!document.hidden) look(); }, 60000);
   Screens.home.refresh = render;
 };
 
@@ -2763,6 +2767,31 @@ Screens.stock = function (mode) {
   }
   draw();
   refetch(false);
+};
+
+// ------------------------------------------------------------------ تحويلات كتبتها الفروع
+/** What a branch wrote that it took from this van or gave to it. The driver only says yes or no; it needs the internet. */
+const BrTr = { pending: [], recent: [], timer: 0,
+  take(r) { const was = JSON.stringify(BrTr.pending); BrTr.pending = r.pending || []; BrTr.recent = r.recent || []; return was !== JSON.stringify(BrTr.pending); },
+  async load() { if (!Prefs.token) return false; return BrTr.take(await Api.obj('app_branch_transfers', { p_token: Prefs.token })); } };
+Screens.brtransfers = function () {
+  const S = screen('تحويلات الفروع');
+  const card = (t, act) => {
+    const c = ui.card(act ? C.surface : C.bg, C.line), top = ui.hbox();
+    top.append(ui.pill(t.out ? 'أعطيتَ الفرع' : 'أخذتَ من الفرع', t.out ? C.bad : C.ok, t.out ? C.badSoft : C.okSoft)); top.append(grow(ui.text('  ' + str(t, 'from') + ' ← ' + str(t, 'to'), 16, true))); c.append(top);
+    c.append(ui.text('كتبه ' + str(t, 'by') + ' · ' + Fmt.pretty(str(t, 'day')) + (str(t, 'note').trim() ? ' · ' + str(t, 'note') : ''), 13, false, C.muted));
+    for (const l of t.lines || []) c.append(ui.row(str(l, 'name'), Fmt.kg(num(l.qty)) + ' كغم', true, C.text, 15));
+    if (!act) { const ok = str(t, 'status') === 'accepted', p = ui.pill(ok ? '✓ وافقت' : 'مرفوض', ok ? C.ok : C.bad, ok ? C.okSoft : C.badSoft); p.style.alignSelf = 'flex-start'; c.append(p); return c; }
+    const row = ui.hbox(); row.style.gap = '8px';
+    const no = ui.button('رفض', 1, () => confirmDlg('رفض التحويل', 'يُلغى التحويل عند الفرع. متابعة؟', 'رفض', () => decide(t, false, row))), yes = ui.button('موافق', 0, () => decide(t, true, row)); yes.id = 'brt-yes-' + t.id; row.append(grow(no), grow(yes)); c.append(row); return c; };
+  const decide = async (t, ok, row) => { row.style.pointerEvents = 'none'; row.style.opacity = .5;
+    try { BrTr.take(await Api.obj('app_decide_branch_transfer', { p_token: Prefs.token, p_id: t.id, p_ok: ok })); toast(ok ? 'تمت الموافقة ✓' : 'رُفض التحويل'); draw(); Sync.fetchDay(Fmt.today()).catch(() => {}); }
+    catch (e) { row.style.pointerEvents = ''; row.style.opacity = ''; toastLong(errText(e)); } };
+  const draw = () => { if (!S.live()) return; const b = S.body; b.innerHTML = '';
+    if (!BrTr.pending.length) b.append(ui.text('لا تحويلات بانتظار موافقتك', 15, false, C.muted, true)); else { b.append(ui.section('بانتظار موافقتك')); for (const t of BrTr.pending) b.append(card(t, true)); }
+    if (BrTr.recent.length) { b.append(ui.section('السابقة')); for (const t of BrTr.recent) b.append(card(t, false)); } };
+  const load = () => BrTr.load().then(draw).catch(e => { if (e instanceof ApiError && e.sessionEnded) { Sync.sessionEnded = true; Sync.afterRun(); return; } toast(errText(e)); });
+  S.barAction('⟳', load); draw(); load();
 };
 
 // ------------------------------------------------------------------ تحويل جديد / سجل التحويلات
